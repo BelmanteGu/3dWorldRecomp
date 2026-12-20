@@ -2431,6 +2431,36 @@ static void trace_pass(const std::array<Surface *, 8> &colors, uint32_t ncolor, 
             (depth->fmt.stencil ? "/stencil" : "");
   LOG("[vulkan pass] %ux%u, %u colour attachment(s)%s", width, height, ncolor, text.c_str());
 }
+// WWHD_VK_DRAW_LOG=FRAME,FRAME,...: every draw of those frames in the log (programs, targets, depth, stencil, blend),
+// and with WWHD_VK_DRAW_LOG_GLSL=DIR the GLSL of their shaders (needs WWHD_VK_SHADER_PACK=0: a pack has none)
+static void log_draw(const uint32_t *r, const vk::Shader *vs, const vk::Shader *ps, Surface *const *colors,
+                     const Surface *depth, uint32_t count, uint32_t instances, uint32_t width, uint32_t height) {
+  static const std::vector<uint64_t> frames = [] {
+    std::vector<uint64_t> v;
+    if (const char *e = getenv("WWHD_VK_DRAW_LOG"))
+      for (char *p = const_cast<char *>(e); *p;) { v.push_back(strtoull(p, &p, 10)); while (*p && !isdigit((unsigned char)*p)) ++p; }
+    return v;
+  }();
+  if (frames.empty()) return;
+  const uint64_t frame = frame_count();
+  if (std::find(frames.begin(), frames.end(), frame) == frames.end()) return;
+  static uint64_t last = ~0ull; static unsigned index = 0;
+  if (frame != last) { last = frame; index = 0; }
+  static const char *dir = getenv("WWHD_VK_DRAW_LOG_GLSL");
+  for (const vk::Shader *s : {vs, ps}) {
+    static std::unordered_set<uint64_t> written;
+    if (!dir || !s || s->glsl.empty() || !written.insert(s->outputHash).second) continue;
+    char name[64]; snprintf(name, sizeof name, "/%s_%016llx.glsl", s == vs ? "vs" : "ps", (unsigned long long)s->outputHash);
+    if (FILE *f = fopen((std::string(dir) + name).c_str(), "w")) { fwrite(s->glsl.data(), 1, s->glsl.size(), f); fclose(f); }
+  }
+  std::string targets;
+  for (int i = 0; i < 8; ++i) if (colors[i]) { char t[48]; snprintf(t, sizeof t, " c%d=%08X/%X", i, colors[i]->addr, colors[i]->format); targets += t; }
+  LOG("[draw] f%llu #%u vs %016llx ps %016llx n=%u x%u %ux%u%s d=%08X mask=%08X dc=%08X sref=%08X/%08X blend0=%08X cc=%08X alpha=%08X cull=%08X",
+      (unsigned long long)frame, index++, (unsigned long long)(vs ? vs->outputHash : 0), (unsigned long long)(ps ? ps->outputHash : 0),
+      count, instances, width, height, targets.c_str(), depth ? depth->addr : 0, r[REGADDR::CB_TARGET_MASK],
+      r[REGADDR::DB_DEPTH_CONTROL], r[REGADDR::DB_STENCILREFMASK], r[REGADDR::DB_STENCILREFMASK_BF], r[REGADDR::CB_BLEND0_CONTROL],
+      r[REGADDR::CB_COLOR_CONTROL], r[REGADDR::SX_ALPHA_TEST_CONTROL], r[REGADDR::PA_SU_SC_MODE_CNTL]);
+}
 void draw_stereo(const uint32_t *r,uint32_t prim,uint32_t count,uint32_t indexType,
                  uint32_t indexAddr,uint32_t baseVertex,uint32_t instances) {
   if(stereo::frame.mode==stereo::Off) {
@@ -2737,6 +2767,7 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
   const uint32_t depthSlice = targets.depthSlice, width = targets.width, height = targets.height;
   const float sx = targets.sx, sy = targets.sy;
   rprof::mark(rprof::kTargets);
+  log_draw(r, vs, ps, colors.data(), depth, count, instances, width, height);
   auto &p = fast ? *continued.pipeline : pipeline(r, vs, ps, fs, topology, colors, depth);
   rprof::mark(rprof::kPipeline);
   if (!p.pipeline && !p.pendingCompile) return;

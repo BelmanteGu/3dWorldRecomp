@@ -712,7 +712,16 @@ void create_surface_image(Surface* s, bool forRendering, VkExtent3D explicitExte
     VkImageUsageFlags usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if(!s->fmt.compressed&&(features&attachment))usage|=s->fmt.depth?VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT:VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     VkImageCreateInfo imageInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-    imageInfo.flags=(cube?VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT:0)|VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+    // Every view of a surface has the image's own format, so the image need not be mutable. MUTABLE_FORMAT turns
+    // framebuffer compression off on some drivers (UBWC on Adreno, AFBC on Mali; found by Fractal, 017be0ef).
+    // Experiment: WWHD_VK_MUTABLE_IMAGES=0 leaves the flag out; the default keeps it.
+    static const bool mutableImages = [] {
+        const char* e = getenv("WWHD_VK_MUTABLE_IMAGES");
+        const bool on = !(e && *e == '0');
+        LOG("[vulkan] mutable surface images: %s", on ? "yes" : "no");
+        return on;
+    }();
+    imageInfo.flags=(cube?VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT:0)|(mutableImages?VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT:0);
     // volumes are render targets too (the game renders its colour-grading volumes slice by slice): their
     // slices get 2D attachment views (layer_view)
     if(threeD&&R.imageView2DOn3DImage&&(usage&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))imageInfo.flags|=VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;

@@ -51,3 +51,8 @@ extract.log
 .forgeview/
 .flowforge/
 /task.md
+/game3dw
+# pipeline recipes and profiles: made from the game
+*.recipes
+*.profdata
+*.profraw
