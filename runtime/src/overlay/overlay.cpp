@@ -53,6 +53,8 @@
 #endif
 #ifdef WWHD_HAS_VULKAN
 #include "../gfx/vulkan/settings.h"
+#include "../gfx/vulkan/quality.h"
+#include "../sm3dw/interp_sm3dw.h"
 namespace gfxvk { bool buffer_cache_enabled(); }  // gfx/vulkan/buffer_cache.h
 #endif
 #include "../input.h"
@@ -947,6 +949,31 @@ void tab_graphics() {
         post_changed([v] { render::set_fxaa(v); });
 #if defined(WWHD_HAS_VULKAN) && !GAME_HAS_ZELDA_GUEST
     if (render::vulkan()) {
+        heading("Quality mode");
+        struct Mode { const char* name; const char* label; const char* tip; };
+        static const Mode modes[] = {
+            {"superlight", "Super light", "360p at 30 fps, quarter-size textures, the fewest triangles, no shadows or extra effects. For weak devices"},
+            {"balanced", "Balanced", "720p at 60 fps with shadows, slightly simpler models and no background blur"},
+            {"original", "Original", "720p at 60 fps with every effect, as on the console"},
+            {"beautiful", "Beautiful", "1080p with every effect, presented at 120 fps with in-between pictures"},
+        };
+        const std::string mode = gfxvk::quality::preset();
+        for (const Mode& m : modes) {
+            const char* name = m.name;
+            if (radio(m.label, mode == name)) post_changed([name] { gfxvk::quality::apply_preset(name); });
+            help(m.tip);
+            ImGui::SameLine();
+        }
+        ImGui::BeginDisabled(); ImGui::RadioButton("Custom", mode == "custom"); ImGui::EndDisabled();
+        note("Change any option on this page to make your own mode; it is remembered.");
+        const int rate = sm3dw_interp::fps();
+        ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Frame rate");
+        for (int r : {30, 60, 120}) {
+            ImGui::SameLine();
+            if (radio(r == 30 ? "30" : r == 60 ? "60" : "120 (frame generation)", rate == r)) post_changed([r] { sm3dw_interp::set_fps(r); });
+        }
+        help("The game always runs at full speed. 120 shows a generated in-between picture after every game picture\n"
+             "(needs a 120 Hz display or faster); it pauses by itself while the computer cannot keep up.");
         heading("Performance");
         if (check("Cast shadows", gfxvk::cast_shadows(), &v, !getenv("WWHD_VK_SKIP_SHADOWS")))
             post_changed([v] { gfxvk::set_cast_shadows(v); });
@@ -957,26 +984,36 @@ void tab_graphics() {
             post_changed([v] { gfxvk::set_rt_mips(v); });
         help("The smaller copies of some effect pictures, rebuilt every frame. Off saves copies on the GPU;\n"
              "blurred effects may look a little coarser. Applies immediately.");
-        // one click for the lightest picture, and back
-        if (ImGui::Button("Potato mode (lightest)"))
-            post_changed([] {
-                hostui::set_res_scale(0.5f);
-                gfxvk::set_cast_shadows(false);
-                gfxvk::set_rt_mips(false);
-                render::set_fxaa(false);
-                render::set_aniso(false);
-                if (hostui::drc_mode() != 3) hostui::set_drc_mode(3);  // GamePad screen off: its picture is not drawn
-            });
-        help("Half resolution, no cast shadows, no blurred-effect detail, no FXAA or anisotropic filtering,\n"
-             "GamePad screen off (its picture is then not drawn at all).");
-        ImGui::SameLine();
-        if (ImGui::Button("Default quality"))
-            post_changed([] {
-                hostui::set_res_scale(1.0f);
-                gfxvk::set_cast_shadows(true);
-                gfxvk::set_rt_mips(true);
-            });
-        help("1x resolution with shadows and effect detail on (the GamePad screen setting is kept).");
+        static const char* const keep[] = {"Full", "Half", "A quarter", "An eighth"};
+        static const char* const models[] = {"Full", "Reduced", "Minimum"};
+        const int tex = gfxvk::quality::textures(), poly = gfxvk::quality::polygons();
+        ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Texture size");
+        for (int i = 0; i < 4; i++) {
+            ImGui::SameLine(); ImGui::PushID(100 + i);
+            if (radio(keep[i], tex == i)) post_changed([i] { gfxvk::quality::set("tex", std::to_string(i)); });
+            ImGui::PopID();
+        }
+        ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("3D model detail");
+        for (int i = 0; i < 3; i++) {
+            ImGui::SameLine(); ImGui::PushID(200 + i);
+            if (radio(models[i], poly == i)) post_changed([i] { gfxvk::quality::set("poly", std::to_string(i)); });
+            ImGui::PopID();
+        }
+        help("Draws the models with fewer triangles. The simpler models are prepared in the background the first time.");
+        struct Effect { const char* label; const char* key; bool on; const char* tip; };
+        const Effect effects[] = {
+            {"Glow (bloom)", "bloom", gfxvk::quality::bloom(), "Glow around bright areas"},
+            {"Background blur", "dof", gfxvk::quality::depth_of_field(), "Soft focus on the distant scenery"},
+            {"Game edge smoothing", "aa_game", gfxvk::quality::game_aa(), "The game's own smoothing pass, separate from the FXAA above"},
+            {"Local lights", "lights", gfxvk::quality::local_lights(), "Lamps and glowing objects. Dark courses need them: turn off with care"},
+            {"Particles", "particles", gfxvk::quality::particles(), "Sparks, smoke and fireballs. Some are part of the gameplay: turn off with care"},
+        };
+        int shown = 0;
+        for (const Effect& e : effects) {
+            if (shown++ % 3) ImGui::SameLine(0, 30);
+            if (check(e.label, e.on, &v)) { const char* key = e.key; post_changed([key, v] { gfxvk::quality::set(key, v ? "1" : "0"); }); }
+            help(e.tip);
+        }
         note("Lower still: the Cemu Resolution pack (Mods) resizes only this game's own render targets, down to 640x360.");
     }
 #endif

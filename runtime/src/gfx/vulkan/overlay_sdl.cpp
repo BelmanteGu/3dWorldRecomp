@@ -9,6 +9,8 @@
 #include "backend.h"
 #include "gfx/display_modes.h"
 #include "settings.h"
+#include "quality.h"
+#include "../../sm3dw/interp_sm3dw.h"
 #include "stereo.h"
 #include "input.h"
 #include "interp.h"
@@ -188,6 +190,8 @@ void graphics_changed() {
     put("fxaa", {"WWHD_FXAA"}, gfxvk::fxaa_enabled() ? "1" : "0");
     put("castShadows", {"WWHD_VK_SKIP_SHADOWS"}, gfxvk::cast_shadows() ? "1" : "0");
     put("rtMips", {"WWHD_NO_RT_MIPS"}, gfxvk::rt_mips() ? "1" : "0");
+    if (!env_set({"WWHD_QUALITY"})) for (const auto& key : gfxvk::quality::keys()) g_values["q_" + key] = gfxvk::quality::get(key);
+    put("gameFps", {"WWHD_FPS", "WWHD_QUALITY"}, std::to_string(sm3dw_interp::fps()));
 #ifdef __ANDROID__
     // the player's choice: the phone pauses interpolation by itself (platform/perf_hint.cpp)
     put("fps60", {"WWHD_INTERP", "WWHD_TRUE60", "WWHD_INTERP_FPS"}, interp::mode() == 2 ? "2" : perf_hint::fps60_chosen() ? "1" : "0");
@@ -227,6 +231,9 @@ void load_saved_options() {
     if (saved("fxaa", {"WWHD_FXAA"})) gfxvk::set_fxaa(num("fxaa") != 0);
     if (saved("castShadows", {"WWHD_VK_SKIP_SHADOWS"})) gfxvk::set_cast_shadows(num("castShadows") != 0);
     if (saved("rtMips", {"WWHD_NO_RT_MIPS"})) gfxvk::set_rt_mips(num("rtMips") != 0);
+    for (const auto& key : gfxvk::quality::keys()) if (v.count("q_" + key)) gfxvk::quality::set(key, v["q_" + key]);
+    if (saved("gameFps", {"WWHD_FPS"})) sm3dw_interp::set_fps((int)num("gameFps"));
+    gfxvk::quality::load_environment();  // variables and WWHD_QUALITY win over the saved choices
     if (saved("interpFps", {"WWHD_INTERP_FPS"})) interp::set_fps((int)num("interpFps"));
     if (saved("fps60", {"WWHD_INTERP", "WWHD_TRUE60", "WWHD_INTERP_FPS"})) interp::set_mode((int)num("fps60"));
     if (saved("fps60Paced", {"WWHD_INTERP_PACED"})) interp::set_paced_interpolation_at(60, num("fps60Paced") != 0);

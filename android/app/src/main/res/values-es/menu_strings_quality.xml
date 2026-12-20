@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Quality profiles and picture options of the in-game menu (MenuOptions) -->
+<resources>
+    <string name="q_superlight">Superligero</string>
+    <string name="q_superlight_sub">360p, 30 fps, todo al mínimo</string>
+    <string name="q_balanced">Equilibrado</string>
+    <string name="q_balanced_sub">540p, 60 fps</string>
+    <string name="q_original">Original</string>
+    <string name="q_original_sub">720p, como en la consola</string>
+    <string name="q_beautiful">Bonito</string>
+    <string name="q_beautiful_sub">1080p, 120 fps generados</string>
+    <string name="rate_120">120 (fotogramas generados)</string>
+    <string name="opt_tex">Tamaño de las texturas</string>
+    <string name="opt_tex_sub">Las texturas pequeñas alivian la GPU y se ven más borrosas.</string>
+    <string name="tex_0">Completo</string>
+    <string name="tex_1">Mitad</string>
+    <string name="tex_2">Un cuarto</string>
+    <string name="tex_3">Un octavo</string>
+    <string name="opt_poly">Detalle de los modelos 3D</string>
+    <string name="opt_poly_sub">Dibuja los modelos con menos polígonos. Se preparan mientras juegas la primera vez.</string>
+    <string name="poly_0">Completo</string>
+    <string name="poly_1">Reducido</string>
+    <string name="poly_2">Mínimo</string>
+    <string name="opt_bloom">Resplandor</string>
+    <string name="opt_bloom_sub">El halo alrededor de las zonas claras.</string>
+    <string name="opt_dof">Desenfoque del fondo</string>
+    <string name="opt_dof_sub">Suaviza el escenario lejano.</string>
+    <string name="opt_aa_game">Suavizado del juego</string>
+    <string name="opt_aa_game_sub">El efecto propio del juego, aparte del FXAA de arriba.</string>
+    <string name="opt_lights">Luces locales</string>
+    <string name="opt_lights_sub">Lámparas y objetos que brillan. Los niveles oscuros las necesitan.</string>
+    <string name="opt_particles">Partículas</string>
+    <string name="opt_particles_sub">Chispas, humo y bolas de fuego. Algunas influyen en el juego.</string>
+</resources>

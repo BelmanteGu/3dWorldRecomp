@@ -28,6 +28,8 @@
 #include "pipeline_demand.h"
 #include "pipeline_failure.h"
 #include "settings.h"
+#include "quality.h"
+#include "mesh_lod.h"
 #include "vertex_formats.h"
 #include "uniform_snapshot.h"
 #include "index_conversion.h"
@@ -1210,15 +1212,17 @@ struct SamplerMemo {
   VkDevice device = VK_NULL_HANDLE;
   std::array<uint32_t, 3> words{};
   bool compare = false, integer = false, forceAniso = false;
+  int coarser = 0;
   VkSampler value = VK_NULL_HANDLE;
   bool matches(VkDevice nextDevice, const uint32_t* nextWords,
-               bool nextCompare, bool nextInteger, bool nextForceAniso) const {
-    return value && device == nextDevice && compare == nextCompare &&
+               bool nextCompare, bool nextInteger, bool nextForceAniso, int nextCoarser) const {
+    return value && coarser == nextCoarser && device == nextDevice && compare == nextCompare &&
         integer == nextInteger && forceAniso == nextForceAniso &&
         words[0] == nextWords[0] && words[1] == nextWords[1] && words[2] == nextWords[2];
   }
   void remember(VkDevice nextDevice, const uint32_t* nextWords,
-                bool nextCompare, bool nextInteger, bool nextForceAniso, VkSampler nextValue) {
+                bool nextCompare, bool nextInteger, bool nextForceAniso, int nextCoarser, VkSampler nextValue) {
+    coarser = nextCoarser;
     device = nextDevice;
     std::memcpy(words.data(), nextWords, sizeof(words));
     compare = nextCompare; integer = nextInteger; forceAniso = nextForceAniso;
@@ -1231,22 +1235,24 @@ VkSampler sampler(const uint32_t *words, bool compare, bool integer, bool allowA
     const char* e = std::getenv("WWHD_VK_SAMPLER_MEMO");
     return e && !std::strcmp(e, "1");
   }();
-  const bool forceAniso = allowAniso && aniso_enabled();
+  const int coarser = compare || integer ? 0 : quality::textures();  // mip levels left out (lighter textures)
+  const bool forceAniso = allowAniso && aniso_enabled() && !coarser;
   const bool stats = preparation_stats_enabled();
   if (stats) ++R.cpuPreparation.samplerRequests;
-  if (memo && samplerMemo.matches(R.device, words, compare, integer, forceAniso)) {
+  if (memo && samplerMemo.matches(R.device, words, compare, integer, forceAniso, coarser)) {
     if (stats) ++R.cpuPreparation.samplerMemoHits;
     return samplerMemo.value;
   }
   if (stats) ++R.cpuPreparation.samplerMapLookups;
   auto remember = [&](VkSampler value) {
-    if (memo) samplerMemo.remember(R.device, words, compare, integer, forceAniso, value);
+    if (memo) samplerMemo.remember(R.device, words, compare, integer, forceAniso, coarser, value);
     return value;
   };
   std::string key(reinterpret_cast<const char *>(words), 12);
   key.push_back(compare);
   key.push_back(integer);
   key.push_back(forceAniso);
+  key.push_back(char(coarser));
   static std::unordered_map<std::string, VkSampler> cache;
   if (auto it = cache.find(key); it != cache.end())
     return remember(it->second);
@@ -1304,6 +1310,7 @@ VkSampler sampler(const uint32_t *words, bool compare, bool integer, bool allowA
   ci.minLod = w1.get_MIN_LOD() / 64.f;
   ci.maxLod =
       static_cast<uint32_t>(w.get_MIP_FILTER()) ? w1.get_MAX_LOD() / 64.f : 0;
+  if (coarser && ci.maxLod > 0) ci.minLod = std::clamp(ci.minLod, std::min(float(coarser), ci.maxLod), ci.maxLod);  // (no mip levels: unchanged)
   ci.compareEnable = compare;
   ci.compareOp = VkCompareOp(w.get_DEPTH_COMPARE_FUNCTION());
   uint32_t anisotropy = w.get_MAX_ANISO_RATIO()
@@ -1313,7 +1320,7 @@ VkSampler sampler(const uint32_t *words, bool compare, bool integer, bool allowA
     anisotropy = 16;
   {  // WWHD_ANISO_MAX=n: ceiling for the game's own anisotropy (the texture units are a bottleneck on small GPUs)
     static const uint32_t cap = [] { const char* e = std::getenv("WWHD_ANISO_MAX"); return e ? std::clamp<uint32_t>(std::atoi(e), 1, 16) : 16u; }();
-    anisotropy = std::min(anisotropy, cap);
+    anisotropy = std::min(anisotropy, coarser ? 1u : cap);
   }
   if (R.enabledFeatures.samplerAnisotropy && !integer && anisotropy > 1) {
     ci.anisotropyEnable = VK_TRUE;
@@ -2455,9 +2462,9 @@ static void log_draw(const uint32_t *r, const vk::Shader *vs, const vk::Shader *
   }
   std::string targets;
   for (int i = 0; i < 8; ++i) if (colors[i]) { char t[48]; snprintf(t, sizeof t, " c%d=%08X/%X", i, colors[i]->addr, colors[i]->format); targets += t; }
-  LOG("[draw] f%llu #%u vs %016llx ps %016llx n=%u x%u %ux%u%s d=%08X mask=%08X dc=%08X sref=%08X/%08X blend0=%08X cc=%08X alpha=%08X cull=%08X",
+  LOG("[draw] f%llu #%u vs %016llx ps %016llx n=%u x%u %ux%u%s d=%08X/%u mask=%08X dc=%08X sref=%08X/%08X blend0=%08X cc=%08X alpha=%08X cull=%08X",
       (unsigned long long)frame, index++, (unsigned long long)(vs ? vs->outputHash : 0), (unsigned long long)(ps ? ps->outputHash : 0),
-      count, instances, width, height, targets.c_str(), depth ? depth->addr : 0, r[REGADDR::CB_TARGET_MASK],
+      count, instances, width, height, targets.c_str(), depth ? depth->addr : 0, depth ? depth->slices : 0, r[REGADDR::CB_TARGET_MASK],
       r[REGADDR::DB_DEPTH_CONTROL], r[REGADDR::DB_STENCILREFMASK], r[REGADDR::DB_STENCILREFMASK_BF], r[REGADDR::CB_BLEND0_CONTROL],
       r[REGADDR::CB_COLOR_CONTROL], r[REGADDR::SX_ALPHA_TEST_CONTROL], r[REGADDR::PA_SU_SC_MODE_CNTL]);
 }
@@ -2546,7 +2553,9 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
       if (!LatteMRT::GetActiveColorBufferMask(ps->dec, lcr) && LatteMRT::GetActiveDepthBufferMask(lcr)) {
         uint32_t slice = 0;
         Surface *shadow = depth_target(r, &slice);
-        if (shadow && shadow->width == shadow->height && shadow->width >= 512) {
+        // only the sun's (an array, one layer per distance): a lamp's single map can be the course itself, as the
+        // silhouettes on the walls of Shadow-Play Alley, where the player has to read them
+        if (shadow && shadow->width == shadow->height && shadow->width >= 512 && shadow->slices > 1) {
           static uint64_t skipped = 0, lastReport = 0;
           ++skipped;
           if (R.frame >= lastReport + 600) {
@@ -2742,6 +2751,7 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
       if (!keep) return;
     }
   }
+  if (quality::leaves_out(r, targets.colors.data(), targets.depth, prim, count, instances)) return;
   {  // draws per render-target size, logged every 600 frames: where the GPU time goes (render thread only)
     const Surface* first = targets.colors[0];
     const uint32_t guestWidth = first ? first->width : 0, guestHeight = first ? first->height : 0;
@@ -3203,7 +3213,11 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
   }
   rprof::g_upload_kind = rprof::kUpIndex;
   rprof::mark(rprof::kVertex);
-  if (nativeIndices) {
+  if (const auto lod = meshlod::find(r, fs, prim, stripRestart ? 0 : count, indexType, indexAddr, baseVertex, quality::polygons(), R.frame); lod.count) {
+    record::vkCmdBindIndexBuffer(cmd, lod.buffer, lod.offset, VK_INDEX_TYPE_UINT32);
+    if(deferredPipelineDraw) { auto* pipeline=&p; const uint32_t n=lod.count; record::emit_owned([=] { if(pipeline->pipeline) gfxvk::vkCmdDrawIndexed(cmd, n, instances, 0, int32_t(baseVertex), 0); }); }
+    else record::vkCmdDrawIndexed(cmd, lod.count, instances, 0, int32_t(baseVertex), 0);
+  } else if (nativeIndices) {
     record::vkCmdBindIndexBuffer(cmd, nativeIndexSlice.buffer, nativeIndexSlice.offset,
                          indexType == 0 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
     if(deferredPipelineDraw) { auto* pipeline=&p; record::emit_owned([=] { if(pipeline->pipeline) gfxvk::vkCmdDrawIndexed(cmd, count, instances, 0, int32_t(baseVertex), 0); }); }

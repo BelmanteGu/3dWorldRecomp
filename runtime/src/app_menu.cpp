@@ -24,6 +24,7 @@
 #include "gfx/display_modes.h"
 #ifdef WWHD_HAS_VULKAN
 #include "gfx/vulkan/settings.h"
+#include "gfx/vulkan/quality.h"
 #endif
 
 namespace app_menu {
@@ -71,6 +72,9 @@ bool set_option(const std::string& name, const std::string& value) {
         gfxvk::set_cast_shadows(on);
     } else if (name == "rt_mips") {
         gfxvk::set_rt_mips(on);
+    } else if (name == "quality") {
+        if (!gfxvk::quality::apply_preset(value)) return false;
+    } else if (gfxvk::quality::set(name, value)) {  // tex, poly, bloom, dof, aa_game, lights, particles
     } else if (name == "present") {
         const int m = value == "mailbox" ? gfxvk::kPresentMailbox : gfxvk::kPresentFifo;
         hostui::post([m] { gfxvk::set_present_mode(m); });

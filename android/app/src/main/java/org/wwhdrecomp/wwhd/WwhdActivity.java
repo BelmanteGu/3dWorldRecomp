@@ -260,7 +260,7 @@ public class WwhdActivity extends SDLActivity {
         if (key.equals("touch")) { if (touch != null) touch.setShown("1".equals(s.get("touch"))); return; }
         if (key.startsWith("touch_")) { if (touch != null) touch.loadLayout(); return; }
         if (key.equals("mic") || key.equals("reset")) applyMic(s.get("mic"));
-        String[] all = {"res", "shadows", "rt_mips", "aniso", "fxaa", "frameskip", "rate", "autores", "drc", "filter", "present", "fps", "volume", "rumble", "gyro", "tvtouch", "mic_sens"};
+        String[] all = {"res", "shadows", "rt_mips", "aniso", "fxaa", "tex", "poly", "bloom", "dof", "aa_game", "lights", "particles", "frameskip", "rate", "autores", "drc", "filter", "present", "fps", "volume", "rumble", "gyro", "tvtouch", "mic_sens"};
         for (String k : all)
             if (key.equals(k) || key.equals(MenuOptions.QUALITY) || key.equals("reset")) {
                 try { nativeSetOption(k, s.get(k)); } catch (UnsatisfiedLinkError ignored) {}

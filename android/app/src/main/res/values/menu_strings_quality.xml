@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Quality profiles and picture options of the in-game menu (MenuOptions) -->
+<resources>
+    <string name="q_superlight">Super leve</string>
+    <string name="q_superlight_sub">360p, 30 quadros, tudo no mínimo</string>
+    <string name="q_balanced">Equilibrado</string>
+    <string name="q_balanced_sub">540p, 60 quadros</string>
+    <string name="q_original">Original</string>
+    <string name="q_original_sub">720p, como no console</string>
+    <string name="q_beautiful">Bonito</string>
+    <string name="q_beautiful_sub">1080p, 120 quadros gerados</string>
+    <string name="rate_120">120 (quadros gerados)</string>
+    <string name="opt_tex">Tamanho das texturas</string>
+    <string name="opt_tex_sub">Texturas menores aliviam a GPU e deixam as superfícies mais borradas.</string>
+    <string name="tex_0">Completo</string>
+    <string name="tex_1">Metade</string>
+    <string name="tex_2">Um quarto</string>
+    <string name="tex_3">Um oitavo</string>
+    <string name="opt_poly">Detalhe dos modelos 3D</string>
+    <string name="opt_poly_sub">Desenha os modelos com menos polígonos. São preparados durante o jogo na primeira vez.</string>
+    <string name="poly_0">Completo</string>
+    <string name="poly_1">Reduzido</string>
+    <string name="poly_2">Mínimo</string>
+    <string name="opt_bloom">Brilho das luzes</string>
+    <string name="opt_bloom_sub">O halo em volta das partes claras.</string>
+    <string name="opt_dof">Desfoque do fundo</string>
+    <string name="opt_dof_sub">Deixa o cenário distante mais suave.</string>
+    <string name="opt_aa_game">Suavização do jogo</string>
+    <string name="opt_aa_game_sub">O efeito original do jogo, separado do FXAA acima.</string>
+    <string name="opt_lights">Luzes locais</string>
+    <string name="opt_lights_sub">Lâmpadas e objetos que brilham. Fases escuras precisam delas.</string>
+    <string name="opt_particles">Partículas</string>
+    <string name="opt_particles_sub">Faíscas, fumaça e bolas de fogo. Algumas fazem parte da jogada.</string>
+</resources>

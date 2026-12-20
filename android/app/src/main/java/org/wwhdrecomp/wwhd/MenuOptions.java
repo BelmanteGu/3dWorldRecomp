@@ -29,13 +29,17 @@ final class MenuOptions {
 
     static final String PREFS = "menu", QUALITY = "quality";
     /** The rows a quality profile sets, and each profile's values in that order. */
-    static final String[] PROFILE_ROWS = {"res", "shadows", "rt_mips", "aniso", "fxaa"};
-    static final String[] PROFILES = {"potato", "balanced", "quality"};
-    static final String[][] PROFILE_VALUES = {
-        {"0.5", "0", "0", "0", "0"},
-        {"0.75", "1", "0", "0", "0"},
-        {"1", "1", "1", "0", "0"},
+    static final String[] PROFILE_ROWS = {"res", "rate", "shadows", "rt_mips", "aniso", "fxaa", "tex", "poly", "bloom", "dof", "aa_game", "lights", "particles"};
+    static final String[] PROFILES = {"superlight", "balanced", "original", "beautiful"};
+    static final String[][] PROFILE_VALUES = {  // as in runtime/src/gfx/vulkan/quality.cpp, with a smaller "balanced" for phones
+        {"0.5", "30", "0", "0", "0", "0", "2", "2", "0", "0", "0", "1", "1"},
+        {"0.75", "60", "1", "1", "0", "0", "0", "1", "1", "0", "1", "1", "1"},
+        {"1", "60", "1", "1", "0", "0", "0", "0", "1", "1", "1", "1", "1"},
+        {"1.5", "120", "1", "1", "1", "0", "0", "0", "1", "1", "1", "1", "1"},
     };
+    /** The picture options that reach the game as they are: row and start variable (quality.h). */
+    static final String[][] PICTURE = {{"tex", "WWHD_TEXTURES"}, {"poly", "WWHD_POLYGONS"}, {"bloom", "WWHD_BLOOM"}, {"dof", "WWHD_DOF"},
+                                       {"aa_game", "WWHD_GAME_AA"}, {"lights", "WWHD_LOCAL_LIGHTS"}, {"particles", "WWHD_PARTICLES"}};
     /** Wii U console language codes (cafe.language) of the European disc's languages. */
     static final String[][] LANGUAGES = {{"pt", "9", "Português"}, {"en", "1", "English"}, {"es", "5", "Español"},
                                          {"fr", "2", "Français"}, {"de", "3", "Deutsch"}, {"it", "4", "Italiano"}};
@@ -53,28 +57,34 @@ final class MenuOptions {
         variantRead = true;
         try {
             String r = c.getString(R.string.variant_rate), a = c.getString(R.string.variant_autores);
-            if (r.equals("30") || r.equals("60")) variantRate = r;  // 120 hidden
-            if (a.equals("off") || a.equals("30") || a.equals("60")) variantAutoRes = a;  // 120 hidden
+            if (r.equals("30") || r.equals("60") || r.equals("120")) variantRate = r;
+            if (a.equals("off") || a.equals("30") || a.equals("60") || a.equals("120")) variantAutoRes = a;
         } catch (RuntimeException ignored) {}
     }
 
     static List<TabSpec> tabs() {
         List<TabSpec> tabs = new ArrayList<>();
         tabs.add(new TabSpec("video", "monitor",
-                OptionSpec.choice(QUALITY, c("potato", "@q_potato"), c("balanced", "@q_balanced"), c("quality", "@q_quality"),
-                        c("custom", "@custom")).def("quality")
-                        .cards(new OptionSpec.Card("leaf", ""), new OptionSpec.Card("gauge", ""), new OptionSpec.Card("sparkles", "")),
+                OptionSpec.choice(QUALITY, c("superlight", "@q_superlight"), c("balanced", "@q_balanced"), c("original", "@q_original"),
+                        c("beautiful", "@q_beautiful"), c("custom", "@custom")).def("original")
+                        .cards(new OptionSpec.Card("leaf", ""), new OptionSpec.Card("gauge", ""), new OptionSpec.Card("gamepad-2", ""), new OptionSpec.Card("sparkles", "")),
                 OptionSpec.choice("res", c("0.25", "0,25×"), c("0.5", "0,5×"), c("0.75", "0,75×"), c("1", "1×"), c("1.5", "1,5×"), c("2", "2×")).def("1"),
                 // the logic stays at 60 steps a second at every rate: 30 draws and presents every other frame
                 // (docs/30fps.md), 120 adds interpolated in-between pictures (CPU cost)
-                // 120 fps is hidden in this build (1.0): 30 and 60 only
-                OptionSpec.choice("rate", c("30", "@rate_30"), c("60", "60")).def(variantRate),
+                OptionSpec.choice("rate", c("30", "@rate_30"), c("60", "60"), c("120", "@rate_120")).def(variantRate),
                 // at 60 and 120: drop to 30 (every other frame) only while the game cannot keep 60 (docs/frameskip.md);
                 // the old "always" is the rate 30 now (Store migrates it)
                 OptionSpec.choice("frameskip", c("off", "@fs_off"), c("auto", "@fs_auto")).def("auto"),
-                OptionSpec.choice("autores", c("off", "@ar_off"), c("30", "@ar_30"), c("60", "@ar_60")).def(variantAutoRes),
+                OptionSpec.choice("autores", c("off", "@ar_off"), c("30", "@ar_30"), c("60", "@ar_60"), c("120", "@ar_120")).def(variantAutoRes),
                 OptionSpec.bool("shadows"),
                 OptionSpec.bool("rt_mips"),
+                OptionSpec.choice("tex", c("0", "@tex_0"), c("1", "@tex_1"), c("2", "@tex_2"), c("3", "@tex_3")).def("0"),
+                OptionSpec.choice("poly", c("0", "@poly_0"), c("1", "@poly_1"), c("2", "@poly_2")).def("0"),
+                OptionSpec.bool("bloom").def("1"),
+                OptionSpec.bool("dof").def("1"),
+                OptionSpec.bool("aa_game").def("1"),
+                OptionSpec.bool("lights").def("1"),
+                OptionSpec.bool("particles").def("1"),
                 OptionSpec.bool("aniso").def("0"),
                 OptionSpec.bool("fxaa").def("0"),
                 OptionSpec.action("reset", "rotate-ccw", "restore")));
@@ -134,9 +144,6 @@ final class MenuOptions {
             // frame skip "always" (before the rate 30 existed) is the rate 30 now, with the automatic drop kept
             if ("on".equals(prefs.getString("frameskip", null)))
                 prefs.edit().putString("rate", "30").putString("frameskip", "auto").apply();
-            // 120 fps is hidden: a saved 120 (rate or automatic resolution target) becomes 60
-            if ("120".equals(prefs.getString("rate", null))) prefs.edit().putString("rate", "60").apply();
-            if ("120".equals(prefs.getString("autores", null))) prefs.edit().putString("autores", "60").apply();
         }
         String raw(String key) {
             if (key.equals("touch")) return controls.getBoolean("touch_controls", true) ? "1" : "0";
@@ -237,6 +244,7 @@ final class MenuOptions {
             if ("1".equals(s.get("rt_mips"))) android.system.Os.unsetenv("WWHD_NO_RT_MIPS"); else set("WWHD_NO_RT_MIPS", "1");
             set("WWHD_ANISO", s.get("aniso"));
             set("WWHD_FXAA", s.get("fxaa"));
+            for (String[] o : PICTURE) set(o[1], s.get(o[0]));
             set("WWHD_FRAMESKIP", "auto".equals(s.get("frameskip")) ? "1" : "0");
             set("WWHD_FPS", "120".equals(s.get("rate")) ? "120" : "30".equals(s.get("rate")) ? "30" : "60");
             set("WWHD_AUTO_RES", "off".equals(s.get("autores")) ? "0" : s.get("autores"));

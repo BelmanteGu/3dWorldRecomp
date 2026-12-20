@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Quality profiles and picture options of the in-game menu (MenuOptions) -->
+<resources>
+    <string name="q_superlight">Super light</string>
+    <string name="q_superlight_sub">360p, 30 fps, everything at minimum</string>
+    <string name="q_balanced">Balanced</string>
+    <string name="q_balanced_sub">540p, 60 fps</string>
+    <string name="q_original">Original</string>
+    <string name="q_original_sub">720p, as on the console</string>
+    <string name="q_beautiful">Beautiful</string>
+    <string name="q_beautiful_sub">1080p, 120 generated fps</string>
+    <string name="rate_120">120 (frame generation)</string>
+    <string name="opt_tex">Texture size</string>
+    <string name="opt_tex_sub">Smaller textures ease the GPU and make surfaces blurrier.</string>
+    <string name="tex_0">Full</string>
+    <string name="tex_1">Half</string>
+    <string name="tex_2">A quarter</string>
+    <string name="tex_3">An eighth</string>
+    <string name="opt_poly">3D model detail</string>
+    <string name="opt_poly_sub">Draws the models with fewer polygons. They are prepared while you play the first time.</string>
+    <string name="poly_0">Full</string>
+    <string name="poly_1">Reduced</string>
+    <string name="poly_2">Minimum</string>
+    <string name="opt_bloom">Glow</string>
+    <string name="opt_bloom_sub">The glow around bright areas.</string>
+    <string name="opt_dof">Background blur</string>
+    <string name="opt_dof_sub">Softens the distant scenery.</string>
+    <string name="opt_aa_game">Game edge smoothing</string>
+    <string name="opt_aa_game_sub">The game\'s own effect, separate from the FXAA above.</string>
+    <string name="opt_lights">Local lights</string>
+    <string name="opt_lights_sub">Lamps and glowing objects. Dark courses need them.</string>
+    <string name="opt_particles">Particles</string>
+    <string name="opt_particles_sub">Sparks, smoke and fireballs. Some matter for the gameplay.</string>
+</resources>

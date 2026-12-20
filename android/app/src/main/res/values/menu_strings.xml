@@ -96,12 +96,6 @@
     <string name="opt_reset_sub">Volta as linhas desta aba ao padrão.</string>
 
     <string name="custom">Personalizado</string>
-    <string name="q_potato">Batata</string>
-    <string name="q_balanced">Equilibrado</string>
-    <string name="q_quality">Qualidade</string>
-    <string name="q_potato_sub">640x360</string>
-    <string name="q_balanced_sub">960x540</string>
-    <string name="q_quality_sub">1280x720</string>
     <string name="drc_off">Desligada</string>
     <string name="drc_pip">Miniatura</string>
     <string name="drc_auto">Nos menus</string>
