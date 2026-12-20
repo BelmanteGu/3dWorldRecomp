@@ -49,3 +49,9 @@ in-between frames (back to the 59.94 Hz grid) for 3 s, doubling up to 60 s.
   views close to it, and those are replaced by the camera halfway. Measured: the camera position in
   the replaced blocks is exactly halfway (WWHD_FPS_CAMERA_TRACE); in pictures the in-between frame
   moves 0.25 of a step instead of 0.5: some draws still read an unblended camera (open work).
+
+## Medido em 20/12/2026 (fase 1-1, personagem andando, `WWHD_FPS_TEST_ALTERNATE=1`)
+
+Em oito quadros seguidos, a diferença média entre vizinhos foi 2,43 e 2,08 (de 255), alternando: o quadro gerado fica a cerca de
+54/46 entre os dois quadros do jogo (o ideal é 50/50). 42 modelos e 97 blocos de câmera são interpolados por quadro.
+Nos menus: F1 > Graphics > Frame rate (PC) e Gráficos > Taxa de quadros (Android).
