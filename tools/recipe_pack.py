@@ -2,6 +2,7 @@
 """Pipeline recipe packs (runtime/src/gfx/vulkan/pipeline_recipe.cpp, format WWVKPR02) recorded on one GPU, for another.
 
 usage: recipe_pack.py info PACK
+       recipe_pack.py merge OUT PACK [PACK...]     every pipeline of packs recorded on the same GPU; the first that has one wins
        recipe_pack.py retag OUT PACK REFERENCE     PACK with the GPU fingerprint of REFERENCE. Refused unless the pipelines
                                                    both have are described alike (the packs come from your game: keep them local)
 """
@@ -43,10 +44,50 @@ def split(record):
     return numbers, rest + record[at:]
 
 
+def join(record, numbers):
+    """split() undone, with other shader numbers"""
+    out, at = record[:4], 4
+    for number in numbers:
+        bindings = struct.unpack_from("<I", record, at + 4)[0]
+        out += struct.pack("<I", number) + record[at + 4:at + 8 + bindings * 16]
+        at += 8 + bindings * 16
+    return out + record[at:]
+
+
+def merge(out, paths):
+    gpu, table, numbers, body, seen = None, [], {}, [], set()
+    for path in paths:
+        d, shaders, records = parse(path)
+        gpu = gpu or d[8:56]
+        if d[8:56] != gpu:
+            sys.exit("%s: recorded on another GPU" % path)
+        new = 0
+        for key, record in records.items():
+            if key in seen:
+                continue
+            seen.add(key)
+            new += 1
+            mine = []
+            for n in split(record)[0]:
+                if shaders[n] not in numbers:
+                    numbers[shaders[n]] = len(table)
+                    table.append(shaders[n])
+                mine.append(numbers[shaders[n]])
+            whole = struct.pack("<I", len(key) // 4) + key + join(record, mine)
+            body.append(struct.pack("<I", len(whole)) + whole)
+        print("%s: %d pipelines (%d new)" % (path, len(records), new))
+    raw = struct.pack("<I", len(table)) + b"".join(struct.pack("<I", len(x) // 4) + x for x in table) + b"".join(body)
+    rest = struct.pack("<I", len(raw)) + zlib.compress(raw, 6)
+    open(out, "wb").write(b"WWVKPR02" + gpu + struct.pack("<2I", len(body), zlib.crc32(rest)) + rest)
+    print("%s: %d pipelines, %d shaders" % (out, len(body), len(table)))
+
+
 def main(argv):
     if len(argv) == 3 and argv[1] == "info":
         d, shaders, records = parse(argv[2])
         print("%s: %d pipelines, %d shaders, GPU %s" % (argv[2], len(records), len(shaders), d[8:56].hex()))
+    elif len(argv) >= 4 and argv[1] == "merge":
+        merge(argv[2], argv[3:])
     elif len(argv) == 5 and argv[1] == "retag":
         d, shaders, records = parse(argv[3])
         ref, ref_shaders, ref_records = parse(argv[4])
