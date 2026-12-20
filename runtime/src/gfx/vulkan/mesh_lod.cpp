@@ -22,7 +22,7 @@ namespace gfxvk::meshlod {
 namespace {
 constexpr uint32_t kMinIndices = 300, kMaxIndices = 300000;
 struct Levels { float ratio, relative, absolute; };  // triangles kept, error: share of the model's size, at most this many units
-constexpr Levels kLevels[] = {{1, 0, 0}, {0.5f, 0.01f, 4.0f}, {0.25f, 0.03f, 10.0f}};  // (a block of the game is 100 units)
+constexpr Levels kLevels[] = {{1, 0, 0}, {0.5f, 0.01f, 1.5f}, {0.25f, 0.03f, 6.0f}};  // (a block of the game is 100 units)
 
 struct Key {
     uint32_t index, count, position, base;
@@ -38,21 +38,29 @@ struct KeyHash {
 struct Job {
     Key key;
     uint32_t indexType, stride, format;
+    struct Colour { uint32_t at, stride; };
+    std::vector<Colour> colours;  // painted vertices: their colours count as much as the shape
     int level;
     uint64_t sample;
     std::vector<uint32_t> result;
+    std::vector<uint32_t> places;  // hashes of the vertices' positions, sorted
     std::atomic<bool> done{false};
 };
 struct Entry {
     std::shared_ptr<Job> job;
     uint64_t sample = 0, used = 0;
     int level = 0;
+    bool whole = false;  // a layer lies on it: never simplified
+    std::vector<uint32_t> places;
     int chunk = -1;  // the index list: g_chunks[chunk], from offset
     uint32_t offset = 0, count = 0;
 };
 // The lists share a few buffers (drivers allow only some thousand allocations). A chunk is filled from its start again
 // once none of its lists is used any more and the GPU is done with the frames that used them.
 struct Chunk { Buffer buffer; uint32_t filled = 0, lists = 0; uint64_t emptySince = 0; };
+// Layers: a second mesh over part of the ground (grass circles, dirt), drawn on exactly the same surface. It only
+// shows while the mesh below keeps its triangles, so the meshes that share a layer's vertices stay whole.
+struct Layer { uint64_t sample = 0; std::vector<uint32_t> places; };
 constexpr uint32_t kChunkBytes = 2u << 20;
 std::vector<Chunk> g_chunks;
 uint32_t index_at(uint32_t addr, uint32_t type, uint32_t i) { return type == 4 ? ld16(addr + i * 2) : ld32(addr + i * 4); }
@@ -75,6 +83,26 @@ float half(uint16_t v) {
     std::memcpy(&f, &bits, 4);
     return f;
 }
+uint32_t place_of(const float* p) {
+    uint64_t h = 1469598103934665603ull;
+    for (int c = 0; c < 3; ++c) h = (h ^ uint32_t(int32_t(std::lround(std::clamp(p[c], -1e7f, 1e7f) * 8)))) * 1099511628211ull;
+    return uint32_t(h ^ h >> 32);
+}
+bool read_position(uint32_t at, uint32_t format, float* out) {
+    for (uint32_t c = 0; c < 3; ++c) {
+        float f;
+        if (format == uint32_t(Latte::E_HWFMT::HWFMT_16_16_16_16_FLOAT)) f = half(ld16(at + c * 2));
+        else { const uint32_t w = ld32(at + c * 4); std::memcpy(&f, &w, 4); }
+        if (!std::isfinite(f)) return false;
+        out[c] = f;
+    }
+    return true;
+}
+bool lies_on(const Layer& l, const std::vector<uint32_t>& places) {
+    size_t shared = 0;
+    for (uint32_t p : l.places) shared += std::binary_search(places.begin(), places.end(), p);
+    return !l.places.empty() && shared * 2 >= l.places.size();
+}
 void simplify(Job& job) {
     const Key& k = job.key;
     std::vector<uint32_t> indices(k.count);
@@ -84,15 +112,12 @@ void simplify(Job& job) {
     std::vector<float> positions((size_t(highest) + 1) * 3);
     float low[3] = {FLT_MAX, FLT_MAX, FLT_MAX}, high[3] = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
     for (uint32_t v = 0; v <= highest; ++v) {
-        const uint32_t at = k.position + (v + k.base) * job.stride;
-        for (uint32_t c = 0; c < 3; ++c) {
-            float f;
-            if (job.format == uint32_t(Latte::E_HWFMT::HWFMT_16_16_16_16_FLOAT)) f = half(ld16(at + c * 2));
-            else { const uint32_t w = ld32(at + c * 4); std::memcpy(&f, &w, 4); }
-            if (!std::isfinite(f)) return;
-            positions[size_t(v) * 3 + c] = f;
-        }
+        if (!read_position(k.position + (v + k.base) * job.stride, job.format, &positions[size_t(v) * 3])) return;
     }
+    job.places.reserve(size_t(highest) + 1);
+    for (uint32_t v = 0; v <= highest; ++v) job.places.push_back(place_of(&positions[size_t(v) * 3]));
+    std::sort(job.places.begin(), job.places.end());
+    job.places.erase(std::unique(job.places.begin(), job.places.end()), job.places.end());
     for (uint32_t i : indices)
         for (int c = 0; c < 3; ++c) { low[c] = std::min(low[c], positions[size_t(i) * 3 + c]); high[c] = std::max(high[c], positions[size_t(i) * 3 + c]); }
     const float extent = std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]});
@@ -100,8 +125,22 @@ void simplify(Job& job) {
     const size_t target = std::max<size_t>(size_t(k.count * l.ratio) / 3 * 3, 60);
     std::vector<uint32_t> out(k.count);
     // borders stay where they are: models are cut into one mesh per material, and the cuts must not open
-    const size_t n = meshopt_simplify(out.data(), indices.data(), indices.size(), positions.data(), size_t(highest) + 1, 12, target,
-                                      std::min(extent * l.relative, l.absolute), meshopt_SimplifyLockBorder | meshopt_SimplifyErrorAbsolute, nullptr);
+    const float error = std::min(extent * l.relative, l.absolute);
+    const unsigned options = meshopt_SimplifyLockBorder | meshopt_SimplifyErrorAbsolute;
+    size_t n;
+    if (const size_t channels = job.colours.size() * 4; channels && extent > 0) {
+        std::vector<float> colours((size_t(highest) + 1) * channels);
+        for (size_t c = 0; c < job.colours.size(); ++c)
+            for (uint32_t v = 0; v <= highest; ++v) {
+                const uint32_t at = job.colours[c].at + (v + k.base) * job.colours[c].stride;
+                for (uint32_t b = 0; b < 4; ++b) colours[size_t(v) * channels + c * 4 + b] = ld8(at + b) / 255.0f;
+            }
+        // a tenth of the full colour range weighs as much as the whole error allowed for the shape
+        const std::vector<float> weights(channels, error * 10 / extent);
+        n = meshopt_simplifyWithAttributes(out.data(), indices.data(), indices.size(), positions.data(), size_t(highest) + 1, 12, colours.data(),
+                                           channels * 4, weights.data(), channels, nullptr, target, error, options, nullptr);
+    } else
+        n = meshopt_simplify(out.data(), indices.data(), indices.size(), positions.data(), size_t(highest) + 1, 12, target, error, options, nullptr);
     if (!n || n * 10 > size_t(k.count) * 9) return;
     out.resize(n);
     if (sample_of(k, job.indexType, job.stride) == job.sample) job.result = std::move(out);  // (the memory changed meanwhile)
@@ -139,6 +178,7 @@ struct Worker {
 };
 Worker& worker() { static Worker w; return w; }
 std::unordered_map<Key, Entry, KeyHash> g_entries;
+std::unordered_map<Key, Layer, KeyHash> g_layers;
 void forget(Entry& e, uint64_t frame) {
     if (e.chunk >= 0 && --g_chunks[e.chunk].lists == 0) g_chunks[e.chunk].emptySince = frame;
     e.chunk = -1;
@@ -169,7 +209,9 @@ void store(Entry& e, const std::vector<uint32_t>& list, uint64_t frame) {
 
 Lod find(const uint32_t* r, const LatteFetchShader* fetch, uint32_t prim, uint32_t count, uint32_t indexType,
          uint32_t indexAddr, uint32_t baseVertex, int level, uint64_t frame) {
-    if (level < 1 || level > 2 || prim != 4 || !indexAddr || !fetch || count < kMinIndices || count > kMaxIndices ||
+    // blended into any target, or not written to the depth it is tested against
+    const bool layer = (r[Latte::REGADDR::CB_COLOR_CONTROL] >> 8 & 0xFF) != 0 || (r[Latte::REGADDR::DB_DEPTH_CONTROL] & 6) == 2;
+    if (level < 1 || level > 2 || prim != 4 || !indexAddr || !fetch || count < (layer ? 3 : kMinIndices) || count > kMaxIndices ||
         (indexType != 4 && indexType != 9)) return {};
     const LatteParsedFetchShaderAttribute* position = nullptr;  // the first attribute of three or four floats
     for (const auto& g : fetch->bufferGroups)
@@ -191,20 +233,50 @@ Lod find(const uint32_t* r, const LatteFetchShader* fetch, uint32_t prim, uint32
         for (auto it = g_entries.begin(); it != g_entries.end();)
             if (it->second.used + 1800 < frame) { forget(it->second, frame); it = g_entries.erase(it); } else ++it;
     }
+    if (layer) {
+        // only layers of the scene's colour pictures that are also tested against its depth: not effects, not the menus
+        if (!r[mmCB_COLOR0_BASE + 3] || !(r[Latte::REGADDR::DB_DEPTH_CONTROL] & 2)) return {};
+        Layer& l = g_layers[key];
+        if (l.sample == sample) return {};
+        if (g_layers.size() > 4096) { g_layers.clear(); return {}; }
+        l.sample = sample;
+        l.places.clear();
+        const uint32_t step = std::max(1u, count / 32);
+        for (uint32_t i = 0; i < count; i += step) {
+            float p[3];
+            if (read_position(key.position + (index_at(indexAddr, indexType, i) + baseVertex) * stride, uint32_t(position->format), p))
+                l.places.push_back(place_of(p));
+        }
+        for (auto& [k, other] : g_entries)
+            if (!other.whole && lies_on(l, other.places)) { other.whole = true; forget(other, frame); }
+        return {};
+    }
     Entry& e = g_entries[key];
     e.used = frame;
     if (e.sample != sample || e.level != level) {
         forget(e, frame);
         e.sample = sample;
         e.level = level;
+        e.whole = false;
         e.job = std::make_shared<Job>();
         e.job->key = key; e.job->indexType = indexType; e.job->stride = stride; e.job->format = uint32_t(position->format);
         e.job->level = level; e.job->sample = sample;
+        for (const auto& g : fetch->bufferGroups)
+            for (int i = 0; i < g.attribCount; ++i) {
+                const auto& a = g.attrib[i];
+                // 8-bit fractions without a sign: colours (bone weights too, which does no harm; bone numbers are integers)
+                if (a.format != Latte::E_HWFMT::HWFMT_8_8_8_8 || a.isSigned || a.nfa != 0 || e.job->colours.size() == 4 ||
+                    a.fetchType != LatteConst::VertexFetchType2::VERTEX_DATA) continue;
+                const uint32_t at = mmSQ_VTX_ATTRIBUTE_BLOCK_START + a.attributeBufferIndex * 7;
+                if (r[at]) e.job->colours.push_back({r[at] + a.offset, r[at + 2] >> 11 & 0xFFFF});
+            }
         worker().add(e.job);
     }
     if (e.job && e.job->done.load(std::memory_order_acquire)) {
         const std::vector<uint32_t>& list = e.job->result;
-        if (!list.empty()) store(e, list, frame);
+        e.places = std::move(e.job->places);
+        for (const auto& [k, l] : g_layers) if (lies_on(l, e.places)) { e.whole = true; break; }
+        if (!list.empty() && !e.whole) store(e, list, frame);
         e.job.reset();
     }
     // once every 600 frames: what the option leaves out
