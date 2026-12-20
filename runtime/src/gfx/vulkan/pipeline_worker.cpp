@@ -10,6 +10,12 @@
 #include "platform/host.h"
 #include "stutter_trace.h"
 #include "worker_metrics.h"
+#include "../warm_progress.h"
+#ifdef __ANDROID__
+#include <SDL3/SDL_iostream.h>  // SDL_LoadFile: the recipe pack in the APK's assets
+#include <SDL3/SDL_stdinc.h>
+#endif
+#include <exception>
 #include <algorithm>
 #include <cstring>
 #include <cctype>
@@ -50,6 +56,10 @@ struct Worker {
   RecipeSaveRevision revision;
   std::chrono::steady_clock::time_point lastSave = std::chrono::steady_clock::now();
   bool stopped = false;
+  bool prepare = false;           // the game waits for the start-up list (startup_prepare_wanted)
+  bool leaveEarly = false;        // the wait ran out: the compiling threads stop, the game begins
+  bool finished = false;          // run() is over
+  std::condition_variable done;
   VkPipelineCache cache = VK_NULL_HANDLE; // Worker writes; caller reads only after join.
   bool merged = false;
   std::unordered_map<std::string, Ready> ready;
@@ -82,7 +92,8 @@ namespace {
 // unused handles independently of the CPU recipe database; evicted recipes and
 // the driver cache remain available for a correct demand compile.
 #ifdef __ANDROID__
-constexpr size_t maxUnusedWarmPipelines = 256;
+// 1024: the start-up preparation (wait_startup_pipelines) compiles the whole list before the game begins
+constexpr size_t maxUnusedWarmPipelines = 1024;
 #else
 // The recipe database holds every configuration played (strict and fast multiplication have different SPIR-V):
 // 1500+ recipes after both. With 1024 kept, a third of the current configuration's warm pipelines were dropped
@@ -221,7 +232,7 @@ std::vector<uint8_t> read_whole(const std::string& path, uintmax_t size) {
 // The recipe pack (tools/sm3dw_recipe_pack.sh): recipe databases next to the game, one per GPU and driver
 // (<game>/shadercache/pipelines/*.recipes, or WWHD_VK_RECIPE_PACK = a file or directory; 0 = none). Only
 // files made on this device and driver are used: the others are skipped without a word.
-std::string g_recipePack, g_recipePackTranslator;
+std::string g_recipePack, g_recipePackTranslator, g_recipeAsset;
 // <16 hex digits>-*.recipes: made by one translator configuration (strict or fast multiplication...); its
 // SPIR-V never matches another one's, so compiling it would only waste the warm-up's time
 bool pack_file_wanted(const std::string& file) {
@@ -231,6 +242,29 @@ bool pack_file_wanted(const std::string& file) {
 }
 std::vector<std::shared_ptr<PipelineRecipe>> read_recipe_pack(Worker& w, size_t& files) {
   std::vector<std::shared_ptr<PipelineRecipe>> result;
+#ifdef __ANDROID__
+  // The APK's pack (tools/sm3dw_phone_pack.sh): recorded on a PC made to render like the phone, so its header names
+  // another GPU. A recipe holds only portable state, the asset's name carries what it depends on (translator, depth
+  // clamp), and take_warm_pipeline compares the whole state before a draw uses the pipeline.
+  if (g_recipePack != "0" && !g_recipeAsset.empty()) {
+    size_t size = 0;
+    if (void* asset = SDL_LoadFile(g_recipeAsset.c_str(), &size)) {
+      try {
+        if (size < 64 || size > kPipelineRecipeMaxBytes) throw std::runtime_error("size limit");
+        const auto* p = static_cast<const uint8_t*>(asset);
+        std::vector<uint8_t> bytes(p, p + size);
+        PipelineRecipeFingerprint recorded{};
+        std::memcpy(recorded.data(), p + 8, recorded.size());
+        result = decode_pipeline_recipes(recorded, bytes);
+        ++files;
+      } catch (const std::exception& error) {
+        result.clear();
+        LOG("[vulkan warmup] APK asset %s ignored: %s", g_recipeAsset.c_str(), error.what());
+      }
+      SDL_free(asset);
+    } else LOG("[vulkan warmup] the APK has no %s", g_recipeAsset.c_str());
+  }
+#endif
   if (g_recipePack.empty() || g_recipePack == "0") return result;
   std::error_code ec;
   const auto root = std::filesystem::u8path(g_recipePack);
@@ -309,7 +343,17 @@ std::vector<std::shared_ptr<PipelineRecipe>> read_recipes(Worker& w, bool headst
   }
   return result;
 }
-void run(Worker& w, std::vector<uint8_t> seed) {
+// Android: the phone's driver takes 10-100 ms per pipeline, and a draw whose pipeline is missing is left out (no
+// ground, no Mario on a Mali-G52). So the known ones are compiled before the game starts. WWHD_VK_WARMUP_WAIT=0|1.
+bool startup_prepare_wanted() {
+  const char* e = std::getenv("WWHD_VK_WARMUP_WAIT");
+#ifdef __ANDROID__
+  return !e || std::strcmp(e, "0");
+#else
+  return e && !std::strcmp(e, "1");
+#endif
+}
+void run_list(Worker& w, std::vector<uint8_t> seed) {
   host::set_thread_name("Vulkan warmup");
   VkPipelineCache cache = VK_NULL_HANDLE;
   size_t completed = 0, failed = 0, cancelled = 0;
@@ -373,7 +417,19 @@ void run(Worker& w, std::vector<uint8_t> seed) {
     }
     std::vector<uint8_t>().swap(seed); // Vulkan copied initial cache data during creation.
     LOG("[vulkan warmup] %zu exact pipeline recipes queued", loaded.size());
-    for (auto& recipe : loaded) {
+    // Preparing: the game has not begun, so several threads compile and the screen shows how far they are.
+    const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
+    const size_t threads = w.prepare ? std::min<size_t>({4, cores > 2 ? cores - 2 : 1, std::max<size_t>(1, loaded.size())}) : 1;
+    if (w.prepare) {
+      LOG("[vulkan warmup] preparing before the game starts, %zu threads", threads);
+      warmprogress::report(0, loaded.size(), "shaders", true);
+    }
+    std::atomic<size_t> next{0}, over{0};
+    std::mutex countMutex;  // completed, failed, cancelled and the progress report
+    auto compileAll = [&] {
+    for (size_t i; (i = next.fetch_add(1)) < loaded.size();) {
+      const auto& recipe = loaded[i];
+      { std::lock_guard lock(w.mutex); if (w.leaveEarly) break; }
       // Demand has its own single compiler; stop issuing speculative work
       // while it is busy. A driver call already in flight cannot be cancelled.
       while (pipeline_demand_active() || vk::shader_compiler_active()) {
@@ -384,10 +440,15 @@ void run(Worker& w, std::vector<uint8_t> seed) {
       {
         std::lock_guard lock(w.mutex);
         if (w.stopped) break;
-        if (w.consumed.contains(key)) { ++cancelled; continue; }
+        if (w.consumed.contains(key)) { std::lock_guard count(countMutex); ++cancelled; continue; }
       }
       WarmPipeline result;
-      if (compile(w.device, cache, *recipe, result) != VK_SUCCESS) { ++failed; continue; }
+      const bool compiled = compile(w.device, cache, *recipe, result) == VK_SUCCESS;
+      if (w.prepare) {
+        std::lock_guard count(countMutex);
+        warmprogress::report(++over, loaded.size(), "shaders");
+      }
+      if (!compiled) { std::lock_guard count(countMutex); ++failed; continue; }
       bool publish;
       {
         std::lock_guard lock(w.mutex);
@@ -397,9 +458,21 @@ void run(Worker& w, std::vector<uint8_t> seed) {
           catch (...) { destroy(w.device,result); throw; }
         }
       }
-      if (publish) ++completed;
-      else { destroy(w.device, result); ++cancelled; }
+      if (!publish) destroy(w.device, result);
+      std::lock_guard count(countMutex);
+      if (publish) ++completed; else ++cancelled;
     }
+    };
+    std::exception_ptr poolError;
+    auto guarded = [&] {
+      try { compileAll(); }
+      catch (...) { std::lock_guard count(countMutex); if (!poolError) poolError = std::current_exception(); next = loaded.size(); }
+    };
+    std::vector<std::thread> pool;
+    for (size_t t = 1; t < threads; ++t) pool.emplace_back([&] { host::set_thread_name("Vulkan warmup"); guarded(); });
+    guarded();
+    for (auto& thread : pool) thread.join();
+    if (poolError) std::rethrow_exception(poolError);
     LOG("[vulkan warmup] %zu ready, %zu failed, %zu cancelled", completed, failed, cancelled);
   } catch (const std::exception& error) {
     ++failed;
@@ -407,6 +480,11 @@ void run(Worker& w, std::vector<uint8_t> seed) {
   }
   w.cache = cache;
   w.result = {completed, failed};
+}
+void run(Worker& w, std::vector<uint8_t> seed) {
+  run_list(w, std::move(seed));
+  { std::lock_guard lock(w.mutex); w.finished = true; }
+  w.done.notify_all();
 }
 
 }
@@ -421,12 +499,35 @@ void start_pipeline_worker(VkDevice device, PipelineRecipeFingerprint fingerprin
   w.device = device; w.fingerprint = fingerprint; w.path = std::move(path);
   w.headstartPath = std::move(headstartPath);
   g_recipePack = std::move(recipePack);
+  w.prepare = startup_prepare_wanted();
   w.saver = std::thread(save_loop, std::ref(w));
   w.thread = std::thread(run, std::ref(w), std::move(cacheSeed));
 }
 // how the warm-up served the render thread (logged at save_pipeline_recipes)
 std::atomic<uint64_t> g_warmTaken{0}, g_warmAbsent{0}, g_warmSpirv{0}, g_warmState{0};
-void set_recipe_pack_translator(std::string fingerprint) { g_recipePackTranslator = std::move(fingerprint); }
+void set_recipe_pack_translator(std::string fingerprint, bool depthClamp) {
+  g_recipeAsset = "pipelines-" + fingerprint + (depthClamp ? "-clamp.recipes" : "-noclamp.recipes");
+  g_recipePackTranslator = std::move(fingerprint);
+}
+void wait_startup_pipelines() {
+  auto& w = worker();
+  if (!w.device || !w.prepare || !w.thread.joinable()) return;
+  const char* e = std::getenv("WWHD_VK_WARMUP_MAX_S");
+  const int seconds = e && *e ? std::max(1, std::atoi(e)) : 300;
+  const auto started = std::chrono::steady_clock::now();
+  {
+    std::unique_lock lock(w.mutex);
+    if (!w.done.wait_for(lock, std::chrono::seconds(seconds), [&] { return w.finished; })) w.leaveEarly = true;
+  }
+  w.thread.join();
+  // What was compiled goes to the demand compiler's cache: a pipeline that was not kept is made from it at once, and
+  // the periodic checkpoint writes it to the file, so the next start does not compile it again.
+  const bool seeded = seed_pipeline_demand(w.cache);
+  LOG("[vulkan warmup] prepared %zu pipelines in %.1f s (%zu failed%s%s)", w.result.ready,
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(), w.result.failed,
+      w.leaveEarly ? ", time limit" : "", seeded ? "" : ", cache not shared");
+  warmprogress::report(0, 0, "ready", true);
+}
 bool take_warm_pipeline(const std::vector<uint8_t>& key,
     const std::array<std::vector<uint32_t>, 2>& spirv,
     const std::array<std::vector<VkDescriptorSetLayoutBinding>, 2>& descriptors,

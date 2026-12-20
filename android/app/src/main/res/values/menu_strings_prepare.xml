@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="preparing_shaders">Preparando os shaders para este celular: %1$d de %2$d\nSó demora na primeira vez.</string>
+</resources>

@@ -77,7 +77,7 @@ android {
     // shaders translated on the PC (shaderpack.bin, tools/sm3dw_shader_pack.sh; from your game files,
     // git-ignored): the runtime reads them instead of running the decompiler (shader_pack.h)
     if (file('local-assets').exists()) sourceSets.main.assets.srcDirs += ['local-assets']
-    androidResources { noCompress += ['bin'] }  // shaderpack.bin: read whole at start, stored not deflated
+    androidResources { noCompress += ['bin', 'recipes'] }  // shaderpack.bin: read whole at start, stored not deflated
     packaging {
         jniLibs {
             useLegacyPackaging = true  // libadrenotools needs extracted hooks in nativeLibraryDir

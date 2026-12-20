@@ -162,6 +162,7 @@ public class WwhdActivity extends SDLActivity {
         if (sm3dw()) {
             MenuOptions.applyLaunchEnv(this);
             menuLaunch = MenuOptions.launchSnapshot(this);
+            if (!isReusingNativeSession()) PreparingView.publishProgressFile(this);
         }
         super.onCreate(savedInstanceState);
         // low memory: the renderer frees what it can make again (onTrimMemory above, and a free-memory check)
@@ -193,6 +194,10 @@ public class WwhdActivity extends SDLActivity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
         if (mLayout != null && sm3dw()) createMenu();
+        // over everything until the known shaders are compiled (runtime: wait_startup_pipelines)
+        if (mLayout != null && sm3dw() && savedInstanceState == null && !mBrokenLibraries)
+            mLayout.addView(new PreparingView(this), new RelativeLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         // Blow set to the microphone without the permission (a new install, or taken back in the system settings):
         // ask now; refused, the option goes back to off (onRequestPermissionsResult)
         if ("mic".equals(new MenuOptions.Store(this, MenuOptions.defaults(MenuOptions.tabs())).get("mic")) && !MenuOptions.micAllowed(this))

@@ -15,7 +15,10 @@ struct WarmPipeline {
 void start_pipeline_worker(VkDevice device, PipelineRecipeFingerprint fingerprint,
     std::string path, std::vector<uint8_t> cacheSeed, std::string headstartPath, std::string recipePack = {});
 // recipe-pack files named <translator fingerprint>-*.recipes are read only by that translator configuration
-void set_recipe_pack_translator(std::string fingerprint);
+void set_recipe_pack_translator(std::string fingerprint, bool depthClamp);
+// Before the game starts (never called while it runs): waits until the start-up list is compiled, at most
+// WWHD_VK_WARMUP_MAX_S seconds (300). On by default on Android only (WWHD_VK_WARMUP_WAIT).
+void wait_startup_pipelines();
 bool take_warm_pipeline(const std::vector<uint8_t>& key,
     const std::array<std::vector<uint32_t>, 2>& spirv,
     const std::array<std::vector<VkDescriptorSetLayoutBinding>, 2>& descriptors,

@@ -5,6 +5,11 @@ usage:
   shaderpack.py info  PACK
   shaderpack.py merge OUT PACK [PACK ...]    union by key; the first pack that has a key wins
   shaderpack.py diff  WANTED PACK            how much of WANTED's shaders PACK has (by key), vertex and pixel
+  shaderpack.py retag OUT PACK REFERENCE     PACK for the build that recorded REFERENCE (another glslang version: the
+                                             PC's and the APK's differ, and the game ignores a pack with the other's
+                                             fingerprint). Refused unless every shader both have is the same one
+  shaderpack.py noloops OUT PACK             PACK without the shaders that have a loop (translator version 4 changed
+                                             only those): then retag makes a version 3 pack serve a version 4 build
 
 A pack is the translator's output for the shaders a game really used (metadata the renderer reads from the
 Latte decompiler, SPIR-V, identity hashes), keyed by content hashes: a pack made on a PC serves a phone.
@@ -116,11 +121,57 @@ def merge(out, paths):
     print("%s: %d shaders, %d programs, %d blobs, %.1f MB" % (out, len(shaders), len(uses), len(blobs), len(body) / 1e6))
 
 
+def noloops(out, pack_path):
+    import zlib
+    fingerprint, uses, blobs, shaders = parse(pack_path)
+    looped = set()
+    for h, b in blobs.items():
+        words = struct.unpack("<%dI" % struct.unpack_from("<I", b, 8)[0], zlib.decompress(b[16:]))
+        at = 5
+        while at < len(words):
+            if words[at] & 0xFFFF == 246:  # OpLoopMerge
+                looped.add(h)
+                break
+            at += words[at] >> 16
+    kept = {k: v for k, v in shaders.items() if struct.unpack_from("<Q", v, len(v) - 8)[0] not in looped}
+    blobs = {h: b for h, b in blobs.items() if h not in looped}
+    body = bytearray(MAGIC + struct.pack("<QIII", fingerprint, len(uses), len(kept), len(blobs)))
+    for v in uses.values():
+        body += v
+    for v in blobs.values():
+        body += v
+    for k, v in kept.items():
+        body += struct.pack("<QI", k, len(v)) + v
+    body += struct.pack("<Q", fast_hash(bytes(body)))
+    open(out, "wb").write(body)
+    print("%s: %d shaders, %d with a loop left out" % (out, len(kept), len(shaders) - len(kept)))
+
+
+def retag(out, pack_path, reference_path, least=100):
+    _, uses, _, shaders = parse(pack_path)
+    target, ref_uses, _, ref_shaders = parse(reference_path)
+    # a record ends with its SPIR-V's hash, which follows glslang; the rest (metadata, GLSL identity) must not differ
+    common = [k for k in shaders if k in ref_shaders]
+    different = sum(1 for k in common if shaders[k][:-8] != ref_shaders[k][:-8])
+    different += sum(1 for k in uses if k in ref_uses and uses[k] != ref_uses[k])
+    if len(common) < least or different:
+        sys.exit("not retagged: %d shaders in common (at least %d wanted), %d different" % (len(common), least, different))
+    data = bytearray(open(pack_path, "rb").read()[:-8])
+    struct.pack_into("<Q", data, 8, target)
+    data += struct.pack("<Q", fast_hash(bytes(data)))
+    open(out, "wb").write(data)
+    print("%s: fingerprint %016x, %d shaders in common checked" % (out, target, len(common)))
+
+
 def main(argv):
     if len(argv) == 3 and argv[1] == "info":
         info(argv[2])
     elif len(argv) == 4 and argv[1] == "diff":
         diff(argv[2], argv[3])
+    elif len(argv) == 4 and argv[1] == "noloops":
+        noloops(argv[2], argv[3])
+    elif len(argv) == 5 and argv[1] == "retag":
+        retag(argv[2], argv[3], argv[4])
     elif len(argv) >= 4 and argv[1] == "merge":
         merge(argv[2], argv[3:])
     else:

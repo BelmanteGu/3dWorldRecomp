@@ -53,5 +53,7 @@ PipelineBuildResult build_pipeline_async(const GraphicsPipelineState& state,
 bool pipeline_demand_active();
 // Under the renderer execution lock, after queued rendering has drained.
 bool finish_pipeline_demand(VkPipelineCache target);
+// Adds another cache's pipelines to the compiler's own. Only while no pipeline is being built (before the game starts).
+bool seed_pipeline_demand(VkPipelineCache source);
 bool checkpoint_pipeline_demand(VkPipelineCache target);  // merge without stopping the compiler
 }

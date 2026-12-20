@@ -58,7 +58,7 @@ namespace interp { void set_mode(int); }
 #endif
 
 #ifdef WWHD_HAS_VULKAN
-namespace gfxvk { int renderer_smoke_test(); int warm_headstart_shaders(); }
+namespace gfxvk { int renderer_smoke_test(); int warm_headstart_shaders(); void wait_startup_pipelines(); }
 #ifdef __ANDROID__
 namespace gfxvk { int android_display_smoke_test(); void shutdown_renderer_caches(); }
 #endif
@@ -359,7 +359,31 @@ static void start_log_file(bool error = false) {
 
 extern "C" void synthetic_game_frame(Cpu*, PpcFunc);
 
+#ifdef __ANDROID__
+// Before anything reads a WWHD_ variable (the benchmark and automatic resolution start first in main)
+static void load_android_env() {
+    if (const char* dir = SDL_GetAndroidExternalStoragePath()) {
+        if (chdir(dir) != 0) return;
+        // env.txt there: one NAME=value per line (the WWHD_ options of the README); # comments
+        if (FILE* f = fopen("env.txt", "r")) {
+            char line[512];
+            while (fgets(line, sizeof line, f)) {
+                line[strcspn(line, "\r\n")] = 0;
+                char* eq = strchr(line, '=');
+                if (line[0] == '#' || !eq || eq == line) continue;
+                *eq = 0;
+                setenv(line, eq + 1, 1);
+                LOG("[boot] env.txt: %s=%s", line, eq + 1);
+            }
+            fclose(f);
+        }
+    }
+}
+#endif
 int main(int argc, char** argv) {
+#ifdef __ANDROID__
+    load_android_env();
+#endif
     autores::init();
     bench::init();
     frame_causes::init();  // WWHD_BENCH: scripted-input environment, before anything reads it
@@ -400,19 +424,7 @@ int main(int argc, char** argv) {
 #ifndef WWHD_NATIVE_60  // a game that already runs at 60 (Super Mario 3D World) has nothing to interpolate
         if (!getenv("WWHD_INTERP") && !getenv("WWHD_TRUE60")) interp::set_mode(1);
 #endif
-        // env.txt there: one NAME=value per line (the WWHD_ options of the README); # comments
-        if (FILE* f = fopen("env.txt", "r")) {
-            char line[512];
-            while (fgets(line, sizeof line, f)) {
-                line[strcspn(line, "\r\n")] = 0;
-                char* eq = strchr(line, '=');
-                if (line[0] == '#' || !eq || eq == line) continue;
-                *eq = 0;
-                setenv(line, eq + 1, 1);
-                LOG("[boot] env.txt: %s=%s", line, eq + 1);
-            }
-            fclose(f);
-        }
+        // (env.txt: read first of all, load_android_env)
     }
 #endif
     // Potato mode (WWHD_POTATO=1 or --potato): the cheapest picture the game still plays well with. Each part
@@ -604,6 +616,9 @@ int main(int argc, char** argv) {
         if (warm_shaders) return warm_result;
         if (warm_result) fprintf(stderr, "[shaders] Preparation incomplete; continuing with exact on-demand compilation.\n");
     }
+#ifdef WWHD_HAS_VULKAN
+    if (render::active() == render::Api::Vulkan) gfxvk::wait_startup_pipelines();  // Android: "preparing shaders"
+#endif
     static LoadedModule mod = m;
     static uint32_t args = argv_arr;
     std::thread([] {

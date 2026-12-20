@@ -298,6 +298,15 @@ bool async_pipeline_enabled() {
 // checkpoint writes) while it keeps running. Without this they reached the file only at an orderly
 // exit, which a phone game rarely gets: every start then compiled the same pipelines again (seconds of
 // 2-4 fps at each new scene).
+bool seed_pipeline_demand(VkPipelineCache source) {
+  auto& c = compiler();
+  if (!c.device || !source) return false;
+  std::lock_guard lock(c.mutex);
+  if (!c.cache) spawn_workers(c);
+  if (!c.cache || vkMergePipelineCaches(c.device, c.cache, 1, &source) != VK_SUCCESS) return false;
+  c.changed = true;
+  return true;
+}
 bool checkpoint_pipeline_demand(VkPipelineCache target) {
   auto& c = compiler();
   if (!c.device || !target || !c.cache) return false;
