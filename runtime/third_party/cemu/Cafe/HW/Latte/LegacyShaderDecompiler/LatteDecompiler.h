@@ -266,6 +266,8 @@ struct LatteDecompilerOptions
 	// some frames (the thunderstorm's flash light at sea). From Nycolazs/WindWakerHD-Android-Plus 5135aa9
 	// via GreenNaugahyde/ZeldaWWHDRecompAndroid v0.9.9 (db65d60), MPL-2.0
 	bool finiteColorOutputs{ false };
+	bool nanRules{ false }; // WWHD: MIN/MAX/clamp/LOG treat a NaN as the R600 does (Adreno's min/max/clamp return it), bit tests for NaN/inf
+	bool nanEmulate{ false }; // WWHD, tests: MIN/MAX/clamp return a NaN operand, as on an Adreno
 	bool clampInfAtSource{ false }; // WWHD: RECIP_IEEE/RECIPSQRT_IEEE give +-FLT_MAX instead of +-inf (0*result is then 0 with a plain a*b)
 	// Vulkan-specific
 	bool useTFViaSSBO{ false };

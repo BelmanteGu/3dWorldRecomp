@@ -21,7 +21,7 @@ namespace {
 
 // Bump when the decompiler, what translate() adds to its output (area-sample fixes, the invariant
 // position, descriptor ranks) or the metadata kept here changes: an older pack is then ignored.
-constexpr uint32_t kTranslatorVersion = 3;  // 3: fetch shader identity = hash of its attributes (instance divisor only for instance data)
+constexpr uint32_t kTranslatorVersion = 4;  // 4: loops leave on a false predicate (shaders with a loop changed); 3: fetch shader identity = hash of its attributes (instance divisor only for instance data)
 constexpr char kMagic[8] = {'W', 'W', 'S', 'P', '0', '0', '0', '1'};
 constexpr uint64_t kMaxFileBytes = 1ull << 30;
 constexpr uint32_t kMaxCount = 1u << 20;

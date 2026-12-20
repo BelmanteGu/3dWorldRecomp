@@ -139,11 +139,27 @@ uint64_t cache_checksum(const uint8_t* p, size_t n) {
 }
 // the translator options chosen by the environment change the translated shaders: they are part of every cache key
 // (a SPIR-V cache or shader pack built with another choice must not be served): 1 strict mul off, 2 NaN guard off, 4 WWHD_MUL_MODE=fast
+bool nan_rules() {  // the R600's NaN rules (LatteDecompiler.h nanRules): every phone, so that one shader pack serves them all
+    static const bool on = [] {
+        const char* e = getenv("WWHD_NAN_CLAMP");
+#ifdef __ANDROID__
+        return !e || strcmp(e, "0");
+#else
+        return e && !strcmp(e, "1");
+#endif
+    }();
+    return on;
+}
+bool nan_emulate() {  // tests: min/max/clamp as on an Adreno
+    static const bool on = getenv("WWHD_VK_EMULATE_NAN") && !strcmp(getenv("WWHD_VK_EMULATE_NAN"), "1");
+    return on;
+}
 uint32_t translator_option_bits() {
     static const uint32_t bits = [] {
         auto off = [](const char* n) { const char* e = getenv(n); return e && !strcmp(e, "0"); };
-        const uint32_t b = uint32_t(off("WWHD_STRICT_MUL")) | uint32_t(off("WWHD_NAN_GUARD")) << 1 | uint32_t(getenv("WWHD_MUL_MODE") && !strcmp(getenv("WWHD_MUL_MODE"), "fast")) << 2;
-        ::log_msg("[shaders] translator options: multiplication %s%s%s", b & 4 ? "fast" : "strict", b & 1 ? ", strict mul off" : "", b & 2 ? ", NaN guard off" : "");
+        const uint32_t b = uint32_t(off("WWHD_STRICT_MUL")) | uint32_t(off("WWHD_NAN_GUARD")) << 1 | uint32_t(getenv("WWHD_MUL_MODE") && !strcmp(getenv("WWHD_MUL_MODE"), "fast")) << 2 |
+            uint32_t(nan_rules()) << 3 | uint32_t(nan_emulate()) << 4;
+        ::log_msg("[shaders] translator options: multiplication %s%s%s%s%s", b & 4 ? "fast" : "strict", b & 8 ? ", R600 NaN rules" : "", b & 16 ? ", NaN as on an Adreno" : "", b & 1 ? ", strict mul off" : "", b & 2 ? ", NaN guard off" : "");
         return b;
     }();
     return bits;
@@ -720,6 +736,8 @@ bool decompile(Shader& shader, const uint32_t* regs, bool vertex, LatteFetchShad
     // the 3D picture for a few frames. WWHD_NAN_GUARD=0: as the shader computes them
     static const bool nanGuard = !getenv("WWHD_NAN_GUARD") || strcmp(getenv("WWHD_NAN_GUARD"), "0");
     options.finiteColorOutputs = nanGuard;
+    options.nanRules = nan_rules();
+    options.nanEmulate = nan_emulate();
     uint64_t packBase=0;
     if(mods::cemu::has_shaders()) {
         packBase=cemu_pack_hash::base(program,size,regs,vertex,fetch);

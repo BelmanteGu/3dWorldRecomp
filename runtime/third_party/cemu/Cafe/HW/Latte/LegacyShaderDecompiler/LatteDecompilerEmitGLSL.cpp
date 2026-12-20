@@ -1271,14 +1271,15 @@ void _emitALUOP2InstructionCode(LatteDecompilerShaderContext* shaderContext, Lat
 		_emitInstructionOutputVariableName(shaderContext, aluInstruction);
 		src->add(" = ");
 		_emitTypeConversionPrefix(shaderContext, LATTE_DECOMPILER_DTYPE_FLOAT, outputType);
+		const bool nanRules = shaderContext->options->nanRules, nanEmulate = shaderContext->options->nanEmulate;
 		if( aluInstruction->opcode == ALU_OP2_INST_MAX )
-			src->add("max");
+			src->add(nanRules ? "maxR6" : nanEmulate ? "maxEmu" : "max");
 		else if( aluInstruction->opcode == ALU_OP2_INST_MIN )
-			src->add("min");
+			src->add(nanRules ? "minR6" : nanEmulate ? "minEmu" : "min");
 		else if (aluInstruction->opcode == ALU_OP2_INST_MAX_DX10)
-			src->add("max");
+			src->add(nanRules ? "maxDX10" : nanEmulate ? "maxEmu" : "max");
 		else if (aluInstruction->opcode == ALU_OP2_INST_MIN_DX10)
-			src->add("min");
+			src->add(nanRules ? "minDX10" : nanEmulate ? "minEmu" : "min");
 		src->add("(");
 		_emitOperandInputCode(shaderContext, aluInstruction, 0, LATTE_DECOMPILER_DTYPE_FLOAT);
 		src->add(", ");
@@ -1309,9 +1310,9 @@ void _emitALUOP2InstructionCode(LatteDecompilerShaderContext* shaderContext, Lat
 	else if( aluInstruction->opcode == ALU_OP2_INST_LOG_CLAMPED ||
 		aluInstruction->opcode == ALU_OP2_INST_LOG_IEEE )
 	{
-		src->add("tempResultf = max(0.0, ");
+		src->add(shaderContext->options->nanRules ? "tempResultf = maxR6(" : shaderContext->options->nanEmulate ? "tempResultf = maxEmu(0.0, " : "tempResultf = max(0.0, ");
 		_emitOperandInputCode(shaderContext, aluInstruction, 0, LATTE_DECOMPILER_DTYPE_FLOAT);
-		src->add(");" _CRLF);
+		src->add(shaderContext->options->nanRules ? ", 0.0);" _CRLF : ");" _CRLF);
 
 		src->add("tempResultf = log2(tempResultf);" _CRLF);
 		if( aluInstruction->opcode == ALU_OP2_INST_LOG_CLAMPED )
@@ -1608,8 +1609,10 @@ void _emitALUOP2InstructionCode(LatteDecompilerShaderContext* shaderContext, Lat
 		}
 		else if( cfInstruction->type == GPU7_CF_INST_ALU_BREAK )
 		{
-			src->add("if (predResult) break;" _CRLF);
-			src->addFmt("{} = false;" _CRLF, _getActiveMaskCVarName(shaderContext, cfInstruction->activeStackDepth + 1));
+			// leaves the loop when the predicate is FALSE, once the ALU clause has finished (as Cemu; it was inverted
+			// here: every loop with something to add up ended before its first round, e.g. the lit path of Footlight Lane)
+			if (aluInstruction->updateExecuteMask)
+				src->add("aluBreak = aluBreak || (predResult == false);" _CRLF);
 		}
 		else
 			cemu_assert_debug(false);
@@ -2098,9 +2101,9 @@ void _emitALUClauseCode(LatteDecompilerShaderContext* shaderContext, LatteDecomp
 			if( outputDataType == LATTE_DECOMPILER_DTYPE_FLOAT )
 			{
 				_emitInstructionOutputVariableName(shaderContext, &aluInstruction);
-				src->add(" = clamp(");
+				src->add(shaderContext->options->nanRules ? " = satR6(" : shaderContext->options->nanEmulate ? " = satEmu(" : " = clamp(");
 				_emitInstructionOutputVariableName(shaderContext, &aluInstruction);
-				src->add(", 0.0, 1.0);" _CRLF);
+				src->add(shaderContext->options->nanRules || shaderContext->options->nanEmulate ? ");" _CRLF : ", 0.0, 1.0);" _CRLF);
 			}
 			else if( outputDataType == LATTE_DECOMPILER_DTYPE_SIGNED_INT )
 			{
@@ -3553,7 +3556,11 @@ void LatteDecompiler_emitClauseCode(LatteDecompilerShaderContext* shaderContext,
 			src->addFmt("{} = {};" _CRLF, _getActiveMaskVarName(shaderContext, cfInstruction->activeStackDepth), _getActiveMaskVarName(shaderContext, cfInstruction->activeStackDepth-1));
 			src->addFmt("{} = {};" _CRLF, _getActiveMaskCVarName(shaderContext, cfInstruction->activeStackDepth + 1), _getActiveMaskCVarName(shaderContext, cfInstruction->activeStackDepth));
 		}
+		if (cfInstruction->type == GPU7_CF_INST_ALU_BREAK)
+			src->add("bool aluBreak = false;" _CRLF);
 		_emitALUClauseCode(shaderContext, cfInstruction);
+		if (cfInstruction->type == GPU7_CF_INST_ALU_BREAK)
+			src->add("if (aluBreak) break;" _CRLF);
 		if( shaderContext->analyzer.modifiesPixelActiveState )
 			src->add("}" _CRLF);
 		cemu_assert_debug(!(shaderContext->analyzer.modifiesPixelActiveState == false && cfInstruction->type != GPU7_CF_INST_ALU));
@@ -3620,18 +3627,14 @@ void LatteDecompiler_emitClauseCode(LatteDecompilerShaderContext* shaderContext,
 		// if pixel is disabled, then skip loop
 		src->add("{" _CRLF);
 		src->addFmt("bool loopActive = {};" _CRLF, _getActiveMaskCVarName(shaderContext, cfInstruction->activeStackDepth + 1));
-		if (ActiveSettings::ShaderPreventInfiniteLoopsEnabled())
+		// always with the iteration limit: a loop without a break of its own (the hardware stops it by a loop constant that
+		// is not tracked here) would hang the GPU
 		{
 			// with iteration limit to prevent infinite loops
 			src->addFmt("int loopCounter{} = 0;" _CRLF, (sint32)cfInstruction->cfAddr);
 			src->addFmt("while( {} == true && loopCounter{} < 500 )" _CRLF, _getActiveMaskCVarName(shaderContext, cfInstruction->activeStackDepth + 1), (sint32)cfInstruction->cfAddr);
 			src->add("{" _CRLF);
 			src->addFmt("loopCounter{}++;" _CRLF, (sint32)cfInstruction->cfAddr);
-		}
-		else
-		{
-			src->addFmt("while( {} == true )" _CRLF, _getActiveMaskCVarName(shaderContext, cfInstruction->activeStackDepth + 1));
-			src->add("{" _CRLF);
 		}
 	}
 	else if( cfInstruction->type == GPU7_CF_INST_LOOP_END )
@@ -3749,6 +3752,25 @@ void LatteDecompiler_emitGLSLHelperFunctions(LatteDecompilerShaderContext* shade
 			"}\r\n");
 	}
 
+	// WWHD: the R600's rules for a NaN operand (after Cemu / Fractal): MAX and MIN compare, so a NaN in src0 gives src1; the
+	// DX10 variants and the output clamp drop the NaN. GLSL leaves min/max/clamp of a NaN undefined: desktop GPUs and Mali
+	// drop it, Adreno returns it, and bloom spreads it over the picture (a black or washed-out screen)
+	if (shaderContext->options->nanRules)
+	{
+		fCStr_shaderSource->add("bool isnanR6(float v){ return (floatBitsToUint(v) & 0x7fffffffu) > 0x7f800000u; }" _CRLF);
+		fCStr_shaderSource->add("float maxR6(float a, float b){ return a >= b ? a : b; }" _CRLF);
+		fCStr_shaderSource->add("float minR6(float a, float b){ return a < b ? a : b; }" _CRLF);
+		fCStr_shaderSource->add("float maxDX10(float a, float b){ return isnanR6(a) ? b : (isnanR6(b) ? a : max(a, b)); }" _CRLF);
+		fCStr_shaderSource->add("float minDX10(float a, float b){ return isnanR6(a) ? b : (isnanR6(b) ? a : min(a, b)); }" _CRLF);
+		fCStr_shaderSource->add("float satR6(float v){ return v > 0.0 ? min(v, 1.0) : 0.0; }" _CRLF);
+	}
+	else if (shaderContext->options->nanEmulate)
+	{
+		fCStr_shaderSource->add("bool isnanEmu(float v){ return (floatBitsToUint(v) & 0x7fffffffu) > 0x7f800000u; }" _CRLF);
+		fCStr_shaderSource->add("float maxEmu(float a, float b){ return isnanEmu(a) ? a : (isnanEmu(b) ? b : max(a, b)); }" _CRLF);
+		fCStr_shaderSource->add("float minEmu(float a, float b){ return isnanEmu(a) ? a : (isnanEmu(b) ? b : min(a, b)); }" _CRLF);
+		fCStr_shaderSource->add("float satEmu(float v){ return isnanEmu(v) ? v : clamp(v, 0.0, 1.0); }" _CRLF);
+	}
 	// clamp
 	fCStr_shaderSource->add(""
 	"int clampFI32(int v)\r\n"
@@ -3757,11 +3779,18 @@ void LatteDecompiler_emitGLSLHelperFunctions(LatteDecompilerShaderContext* shade
 		"	return floatBitsToInt(1.0);\r\n"
 		"else if( v == 0xFFFFFFFF )\r\n"
 		"	return floatBitsToInt(0.0);\r\n"
-		"return floatBitsToInt(clamp(intBitsToFloat(v), 0.0, 1.0));\r\n"
+		"return floatBitsToInt(");
+	fCStr_shaderSource->add(shaderContext->options->nanRules ? "satR6(intBitsToFloat(v))" : shaderContext->options->nanEmulate ? "satEmu(intBitsToFloat(v))" : "clamp(intBitsToFloat(v), 0.0, 1.0)");
+	fCStr_shaderSource->add(");\r\n"
 	"}\r\n");
 	// WWHD: NaN -> 0 and infinity -> +-65000 in the pixel colour outputs (finiteColorOutputs)
 	if (shaderContext->options->finiteColorOutputs && shaderContext->shaderType == LatteConst::ShaderType::Pixel)
-		fCStr_shaderSource->add("vec4 wwhd_finite(vec4 v){ v = mix(v, sign(v) * 65000.0, isinf(v)); return mix(v, vec4(0.0), isnan(v)); }" _CRLF);
+	{
+		if (shaderContext->options->nanRules) // bit tests: a driver may assume there is no NaN and drop isnan/isinf
+			fCStr_shaderSource->add("vec4 wwhd_finite(vec4 v){ uvec4 b = floatBitsToUint(v) & uvec4(0x7fffffffu); v = mix(v, mix(vec4(65000.0), vec4(-65000.0), notEqual(floatBitsToUint(v) >> 31, uvec4(0u))), equal(b, uvec4(0x7f800000u))); return mix(v, vec4(0.0), greaterThan(b, uvec4(0x7f800000u))); }" _CRLF);
+		else
+			fCStr_shaderSource->add("vec4 wwhd_finite(vec4 v){ v = mix(v, sign(v) * 65000.0, isinf(v)); return mix(v, vec4(0.0), isnan(v)); }" _CRLF);
+	}
 	if (shaderContext->options->clampInfAtSource)
 		fCStr_shaderSource->add("float wwhd_finf(float v){ return mix(v, sign(v) * 3.40282347E+38F, isinf(v)); }" _CRLF);
 	// mul non-ieee way (0*NaN/INF => 0.0)
