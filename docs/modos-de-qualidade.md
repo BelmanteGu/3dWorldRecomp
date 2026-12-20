@@ -30,3 +30,20 @@ Luzes locais e partículas têm chave própria, mas nenhum modo as desliga: fase
 - **Texturas**: o sampler pula os primeiros níveis de mipmap. Texturas sem mipmap (placar, menus) não mudam.
 - **Efeitos** (`quality.cpp`, `leaves_out`): os passos são reconhecidos pelo formato e tamanho do alvo, iguais em todas as fases.
 - **120 quadros**: `docs/sm3dw-120fps.md`. A lógica continua a 60.
+
+## Medido (20/12/2026)
+
+Fase 1-1, mesmos 300 quadros da mesma rota, sem limite de quadros, Intel UHD integrada, nada mais rodando. Mediana de três
+rodadas alternadas, em ms por quadro:
+
+| Caso | Quadro | GPU | CPU da thread de desenho |
+|---|---|---|---|
+| Original, build comum | 13,32 | 13,20 | 2,84 |
+| Original, build com perfil (PGO) | 13,29 | 13,15 | 2,67 |
+| Equilibrado | 12,49 | 12,35 | 2,78 |
+| Super leve | 4,00 | 3,92 | 2,31 |
+| Bonito (sem quadros gerados) | 27,67 | 27,48 | 2,86 |
+
+O Super leve é 3,3 vezes mais leve. O PGO tira 6% da CPU do desenho e não muda o total aqui, porque a GPU é o limite (o build
+com perfil também tem a espera das threads do jogo, que o comum não tem). Nada disto foi medido em celular nem na NVIDIA.
+Para repetir: `WWHD_BENCH=circus` com `WWHD_BENCH_CAP_STAGE=2`; sem isso a tela vermelha de entrada pode ser medida no lugar da fase.

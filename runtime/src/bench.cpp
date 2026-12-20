@@ -97,7 +97,8 @@ void note_file_open(const char* p) {
     LOG("[bench] the game loads %s", s);
     if (strstr(s, g_stage.c_str())) {
         // stage tour: the menus ran uncapped (fast); the stage plays in real time, so its load, title card and
-        // route take the time they take for a player (WWHD_BENCH_CAP_STAGE=1)
+        // route take the time they take for a player (WWHD_BENCH_CAP_STAGE=1); 2: only until the measurement starts. Uncapped,
+        // the course's red title card, which waits for the loading, can pass for the course itself
         if (env("WWHD_BENCH_CAP_STAGE") && strcmp(getenv("WWHD_BENCH_CAP_STAGE"), "0")) gx2::set_uncapped(false);
         g_phase = kStageLoading;
         g_busy_run = 0;
@@ -278,6 +279,7 @@ void frame_end() {
         }
     } else if (ph == kSettling && frame >= g_play_start.load() + g_settle) {
         g_phase = ph = kMeasuring;
+        if (const char* cap = env("WWHD_BENCH_CAP_STAGE"); cap && !strcmp(cap, "2")) gx2::set_uncapped(true);
         LOG("[bench] measuring from frame %llu", (unsigned long long)frame);
     } else if (ph == kMenus && frame > env_u("WWHD_BENCH_GIVE_UP", 60000)) {
         LOG("[bench] stage \"%s\" never loaded (last: %s)", g_stage.c_str(), g_loaded_stage.c_str());
