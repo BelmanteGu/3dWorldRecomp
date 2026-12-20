@@ -651,10 +651,14 @@ Surface* sampled_texture(const uint32_t* w, bool isDepthSampler) {
 static const std::vector<std::pair<uint32_t, uint32_t>>& level_ranges(Surface* s) {
     if (!s->levelRanges.empty()) return s->levelRanges;
     for (uint32_t level = 0; level < s->mips; level++) {
+        LatteAddrLib::AddrSurfaceInfo_OUT info{};
+        LatteAddrLib::GX2CalculateSurfaceInfo((Latte::E_GX2SURFFMT)s->format, s->width, s->height, s->slices, (Latte::E_DIM)s->dim,
+                                              Latte::MakeGX2TileMode((Latte::E_HWTILEMODE)s->tileMode), 0, level, &info);
         uint32_t base;
         if (level == 0) base = s->addr;
         else if (!s->mipAddr) break;
-        else if (level == 1) base = s->mipAddr;
+        else if (level == 1)  // a macro-tiled level's low address bits are its swizzle (as vulkan/surfaces.cpp mip_base)
+            base = Latte::TM_IsMacroTiled((Latte::E_HWTILEMODE)info.hwTileMode) ? s->mipAddr & ~0x700u : s->mipAddr;
         else {
             // mip offsets relative to the mip chain start
             uint32_t sliceOffset = 0, sliceSize = 0;
@@ -664,9 +668,6 @@ static const std::vector<std::pair<uint32_t, uint32_t>>& level_ranges(Surface* s
                                                    s->swizzle, 0, level, 0, &sliceOffset, &sliceSize, &sub);
             base = sliceOffset;
         }
-        LatteAddrLib::AddrSurfaceInfo_OUT info{};
-        LatteAddrLib::GX2CalculateSurfaceInfo((Latte::E_GX2SURFFMT)s->format, s->width, s->height, s->slices, (Latte::E_DIM)s->dim,
-                                              Latte::MakeGX2TileMode((Latte::E_HWTILEMODE)s->tileMode), 0, level, &info);
         // clamp to the 4 GiB guest space (a bogus descriptor must not make the hash read past it)
         uint32_t size = (uint32_t)std::min<uint64_t>(info.surfSize, 0x100000000ull - base);
         s->levelRanges.push_back({base, size});

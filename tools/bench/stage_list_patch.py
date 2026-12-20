@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Stage tour helper (tools/bench/sm3dw_stage_tour.sh): a copy of the game's SystemData/StageList.szs in which one
-course node of the world map loads another stage.
+course node of the world map loads another stage (the two courses change places).
 
 usage: stage_list_patch.py GAME_STAGELIST.szs OUT.szs FROM_STAGE TO_STAGE     (e.g. FlipCircusStage SnowBallParkStage)
        stage_list_patch.py GAME_STAGELIST.szs --list                           the stage names the list can point to
@@ -107,7 +107,7 @@ class Byml:
         raise ValueError("node type %x" % kind)
 
     def stage_names(self):
-        """[(world id, course id, stage name, absolute offset of the name's value word)]"""
+        """[(world id, course id, stage name, {field: absolute offset of its value word})]"""
         out = []
         for _, _, world, _ in self.child(self.root, "WorldList"):
             wid = None
@@ -118,12 +118,13 @@ class Byml:
                 if key == "StageList":
                     courses = [c for _, _, c, _ in self.items(value)]
             for course in courses:
-                cid, name, at = None, None, None
+                cid, name, at = None, None, {}
                 for key, kind, value, word in self.items(course):
+                    at[key] = word
                     if key == "CourseId":
                         cid = value
                     if key == "StageName" and kind == 0xA0:
-                        name, at = self.strings[value], word
+                        name = self.strings[value]
                 out.append((wid, cid, name, at))
         return out
 
@@ -153,12 +154,16 @@ def main(argv):
     if target not in byml.strings:
         print("%s is not in the stage list's strings" % target)
         return 1
+    # The two courses change places with everything the list says about them (type, stars, timer...): a name under
+    # another course's type crashed the game at start for houses, roulettes and some enemies' nodes.
     patched = bytearray(sarc)
-    hits = 0
-    for _, _, name, word in names:
-        if name == source:
-            patched[word:word + 4] = struct.pack(byml.e + "I", byml.strings.index(target))
-            hits += 1
+    entry = lambda wanted: next((at for _, _, name, at in names if name == wanted), None)
+    first, second = entry(source), entry(target)
+    hits = first is not None and second is not None
+    if hits and first is not second:
+        for key in (first.keys() & second.keys()) - {"CourseId", "StageId"}:
+            a, b = first[key], second[key]
+            patched[a:a + 4], patched[b:b + 4] = sarc[b:b + 4], sarc[a:a + 4]
     if not hits:
         print("no course loads %s" % source)
         return 1

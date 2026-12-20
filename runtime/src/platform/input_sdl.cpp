@@ -863,9 +863,9 @@ void update(){
 void prompt_text(const std::u16string& initial,int max_len,std::function<void(bool,std::u16string)> done){std::lock_guard lk(g_mu);g_initial=initial;g_pending_max_len=std::max(0,max_len);if(g_initial.size()>(size_t)g_pending_max_len)g_initial.resize(g_pending_max_len);g_pending=std::move(done);}
 // debug: WWHD_PRESS=1000-1010:8000,1500-1505:0008 holds VPAD buttons (hex) during TV frame ranges
 struct Press { uint64_t from, to; uint32_t bits; };
-static std::vector<Press> scripted() {
+static std::vector<Press> scripted(const char* var = "WWHD_PRESS") {
     std::vector<Press> v;
-    if (const char* e = getenv("WWHD_PRESS")) {
+    if (const char* e = getenv(var)) {
         unsigned long long a, b; unsigned bits; int n;
         while (sscanf(e, "%llu-%llu:%x%n", &a, &b, &bits, &n) == 3) {
             v.push_back({a, b, bits});
@@ -1027,8 +1027,34 @@ static void apply_scenario(PadState& s) {
 
 static std::atomic<bool> g_pro{getenv("WWHD_PRO_CONTROLLER") != nullptr};
 bool pro_controller() { return g_pro.load(std::memory_order_relaxed); }
-int pad_slots() { std::lock_guard<std::mutex> lk(g_mu); return g_slot_count; }
-PadState read_slot(int slot) { std::lock_guard<std::mutex> lk(g_mu); return slot >= 0 && slot < 4 ? g_slot_pads[slot] : PadState{}; }
+// debug: WWHD_TEST_PADS=2..4 plugs in that many scripted controllers (local multiplayer without hardware); the second one
+// follows WWHD_PRESS2/WWHD_STICK2, and so on (the first is the GamePad: WWHD_PRESS/WWHD_STICK)
+static int test_pads() {
+    static const int n = getenv("WWHD_TEST_PADS") ? std::clamp(atoi(getenv("WWHD_TEST_PADS")), 0, 4) : 0;
+    return n;
+}
+int pad_slots() { std::lock_guard<std::mutex> lk(g_mu); return std::max(g_slot_count, test_pads()); }
+PadState read_slot(int slot) {
+    if (slot < 0 || slot > 3) return PadState{};
+    if (slot >= 1 && slot < test_pads()) {
+        struct Script { std::vector<Press> press; std::vector<Stick> stick; };
+        static const std::array<Script, 4> scripts = [] {
+            std::array<Script, 4> all;
+            for (int i = 1; i < 4; ++i) {
+                const std::string n = std::to_string(i + 1);
+                all[i] = {scripted(("WWHD_PRESS" + n).c_str()), scripted_stick(("WWHD_STICK" + n).c_str())};
+            }
+            return all;
+        }();
+        const uint64_t frame = render::frame_count();
+        PadState s;
+        for (auto& p : scripts[slot].press) if (frame >= p.from && frame <= p.to) s.buttons |= p.bits;
+        for (auto& p : scripts[slot].stick) if (frame >= p.from && frame <= p.to) { s.lx = p.x; s.ly = p.y; }
+        return s;
+    }
+    std::lock_guard<std::mutex> lk(g_mu);
+    return g_slot_pads[slot];
+}
 void set_pro_controller(bool on) { g_pro = on; LOG("[input] keyboard/controller act as %s", on ? "Pro Controller" : "GamePad"); }
 
 PadState read() {
