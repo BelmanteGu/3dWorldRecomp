@@ -2781,6 +2781,23 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
   auto &p = fast ? *continued.pipeline : pipeline(r, vs, ps, fs, topology, colors, depth);
   rprof::mark(rprof::kPipeline);
   if (!p.pipeline && !p.pendingCompile) return;
+  // a pass over the whole picture (light, glow, the final picture): one triangle or quad
+  const bool wholePicture = instances == 1 && count <= 4 && colors[0] && !colors[3];
+  {
+    // test aid, what a missing shader looks like: WWHD_VK_TEST_SKIP=frame:n leaves out the draws of one in n pixel
+    // shaders from that frame on; frame:0 one whole-picture pass after the other, each for ten frames
+    static const auto test = [] { std::pair<uint64_t, int> v{~0ull, 1}; if (const char* e = getenv("WWHD_VK_TEST_SKIP")) sscanf(e, "%lu:%d", (unsigned long*)&v.first, &v.second); return v; }();
+    if (test.first != ~0ull && R.frame >= test.first) {
+      static uint64_t frame = 0; static unsigned pass = 0;
+      if (frame != R.frame) { frame = R.frame; pass = 0; }
+      if (test.second > 0) { if (ps && ps->outputHash % test.second == 0) return; }
+      else if (wholePicture && pass++ == (R.frame - test.first) / 10) {
+        if ((R.frame - test.first) % 10 == 5) LOG("[test] frame %llu: pass %u left out, ps %016llx %ux%u fmt %X", (unsigned long long)R.frame, pass - 1,
+            (unsigned long long)(ps ? ps->outputHash : 0), width, height, colors[0]->format);
+        return;
+      }
+    }
+  }
   if (p.pendingCompile) {
     // Asynchronous compile policy: a draw whose pipeline is still being built is left out for those
     // frames instead of stalling the frame (seconds at 1-4 fps on a first visit to an area); the object
@@ -2790,7 +2807,14 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
 #else
     static const bool skipPending = !std::getenv("WWHD_VK_SKIP_PENDING") || std::atoi(std::getenv("WWHD_VK_SKIP_PENDING")) != 0;
 #endif
-    if (skipPending) {
+    // Never a pass over the whole picture: the next ones build on it. Without one of them the glow adds up over what an
+    // older frame left there (the screen fills with yellow or red), or the picture stays black under the score.
+    if (skipPending && wholePicture) {
+      const uint64_t waitStart = frame_causes::now_ns();
+      resolve_pending_pipeline(p);
+      frame_causes::add(frame_causes::kPipelineWait, frame_causes::now_ns() - waitStart);
+      if (!p.pipeline && !p.pendingCompile) return;
+    } else if (skipPending) {
       // Before leaving the draw out, wait a little for it: with the driver's pipeline cache warm a build takes
       // well under a millisecond, so most pending draws make it into this very frame and nothing pops in later.
       // The wait is bounded per frame (WWHD_VK_PENDING_WAIT_MS; 0: skip at once). On the desktop the default

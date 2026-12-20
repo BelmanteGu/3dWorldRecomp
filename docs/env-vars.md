@@ -18,6 +18,12 @@ a lista completa (todas as que o código lê) vem em seguida, com o arquivo onde
 | `WWHD_AUTO_RES_MIN` | 0.4 | Piso da resolução automática |
 | `WWHD_AUTO_RES_LOG` | 0 | 1: registra cada mudança |
 | `WWHD_RES_SCALE` | 1.0 (1.5 = 1080p interno) | Resolução interna (0.25 a 3+) |
+| `WWHD_QUALITY` | (nenhum) | Modo de qualidade: superlight, balanced, original, beautiful (`docs/modos-de-qualidade.md`) |
+| `WWHD_TEXTURES` / `WWHD_POLYGONS` | 0 | Texturas menores (0 a 3) e modelos mais simples (0 a 2) |
+| `WWHD_BLOOM` `WWHD_DOF` `WWHD_GAME_AA` `WWHD_LOCAL_LIGHTS` `WWHD_PARTICLES` | 1 | 0 tira o efeito |
+| `WWHD_TEST_PADS` | 0 | Teste: 2 a 4 controles simulados, com `WWHD_PRESS2` / `WWHD_STICK2` e assim por diante |
+| `WWHD_VK_TEST_SKIP` | (nenhum) | Teste: `quadro:n` deixa de fora um em n shaders; `quadro:0` um passo de tela inteira por vez |
+| `WWHD_VK_MIP_AUDIT` | (nenhum) | Teste: lista texturas cujos níveis de mipmap não se parecem |
 | `WWHD_MUL_MODE` | padrão | `fast`: multiplicação simples nos shaders (~+20% de GPU; docs/benchmark.md) |
 | `WWHD_STRICT_MUL` | 1 | 0: multiplicação sem o desvio `mul_nonIEEE` |
 | `WWHD_DRC_MODE` | window/pip/auto/off/gamepad | Imagem do GamePad; `off` não a desenha |

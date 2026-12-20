@@ -5,6 +5,15 @@ O que muda em cada versão do port de Super Mario 3D World. O estado atual e o r
 
 ## Next update
 
+- **Modos de qualidade** (`docs/modos-de-qualidade.md`): Super leve (360p), Equilibrado, Original e Bonito (1080p, 120 quadros
+  gerados), mais chaves soltas para texturas, modelos 3D, brilho, desfoque, suavização, luzes e partículas, no PC e no Android.
+- **Correção: caminho invisível na Bowser-4 (Footlight Lane).** O laço das luzes do shader parava na condição trocada.
+- **Correção: blocos amarelos ou escuros no céu em resolução baixa** (visto na Flor-9 a 0,5x ou menos). O nível 1 de mipmap
+  de várias texturas era lido do endereço errado, em todas as fases.
+- **Passos de tela inteira esperam pelo seu shader** em vez de serem pulados. Sem um deles a tela enche de amarelo ou vermelho.
+  É a causa provável das cores erradas relatadas na 2-3 em celular; falta confirmar no aparelho.
+- **Correção: silhuetas da 2-3 (Shadow-Play Alley) sumiam com as sombras desligadas.**
+- **Preparação antes do jogo:** os pipelines conhecidos são compilados na abertura, com todos os núcleos.
 - **Limpeza:** todo o código, assets, hooks, menus, ferramentas de instalação, CI e documentos específicos do Wind Waker HD
   foram removidos (issue #14); o alvo é só o Super Mario 3D World (EUR Rev 1).
 - **Desempenho:** harness de benchmark sem humano, resolução automática, preset Intel 120, filtro de upscale "quality",
