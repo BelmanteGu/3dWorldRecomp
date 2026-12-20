@@ -4,6 +4,7 @@
 #include "deferred_dispatch.h"
 #include "../../exception_report.h"
 #include "gfx/render_mips.h"
+#include "bc_reference.h"
 #include "bc_decode.h"
 #include "texture_budget.h"
 #include "platform/memory_trim.h"
@@ -1202,10 +1203,38 @@ Surface* find_or_create_surface(const SurfaceDesc& d,bool forRendering) {
     if(!raw->isDepth&&static_cast<Latte::E_HWTILEMODE>(raw->tileMode)==Latte::E_HWTILEMODE::TM_LINEAR_ALIGNED)R.linearTargets.push_back(raw);
     return forRendering?adopt_newer_alias(raw):raw;
 }
+// WWHD_VK_MIP_AUDIT=1: the mean colour of every mip level of each uploaded texture, one line per texture whose levels
+// do not look like the first one (levels read from the wrong place show at a low internal resolution)
+static void audit_level(const Surface* s,uint32_t level,const std::vector<uint8_t>& data,uint32_t base) {
+    static const bool on=getenv("WWHD_VK_MIP_AUDIT")!=nullptr;
+    static std::array<float,4> first; static std::string line; static float worst;
+    if(!on||s->mips<2)return;
+    const uint32_t f=s->format&0x3F;
+    const unsigned bc=f==0x31?1:f==0x32?2:f==0x33?3:f==0x34?4:f==0x35?5:0;
+    if(!bc&&f!=0x1A)return;
+    std::array<double,4> sum{}; size_t n=0;
+    if(bc) {
+        const size_t bytes=bc::block_bytes(bc),blocks=data.size()/bytes,step=std::max<size_t>(blocks/512,1);
+        for(size_t b=0;b<blocks;b+=step)for(unsigned i=0;i<16;i+=5){auto c=bc::pixel(&data[b*bytes],bc,(s->format&0x200)!=0,i);for(int k=0;k<4;++k)sum[k]+=c[k];++n;}
+    } else {
+        const size_t pixels=data.size()/4,step=std::max<size_t>(pixels/2048,1);
+        for(size_t b=0;b<pixels;b+=step){for(int k=0;k<4;++k)sum[k]+=data[b*4+k];++n;}
+    }
+    std::array<float,4> mean{}; for(int k=0;k<4;++k)mean[k]=n?float(sum[k]/n):0;
+    const auto& info=guest_info(s,level);
+    if(!level){first=mean;line.clear();worst=0;}
+    char t[120];snprintf(t,sizeof t," | L%u %.0f,%.0f,%.0f,%.0f tm%u @%08X",level,mean[0],mean[1],mean[2],mean[3],unsigned(info.hwTileMode),base);line+=t;
+    for(int k=0;k<4;++k)worst=std::max(worst,std::abs(mean[k]-first[k]));
+    if(level+1==s->mips&&worst>40)
+        LOG("[mip audit] %08X mip %08X %ux%ux%u dim %u fmt %X tm%u swizzle %X: off by %.0f%s",s->addr,s->mipAddr,s->width,s->height,s->slices,s->dim,s->format,s->tileMode,s->swizzle,worst,line.c_str());
+}
 static uint32_t mip_base(Surface* s,uint32_t level) {
     if(!level)return s->addr;
     if(!s->mipAddr)exception_report::raise("GX2 texture mip chain address is missing");
-    if(level==1)return s->mipAddr;
+    // The low bits of a macro-tiled level 1's address are its swizzle, not part of the address (CalculateMipAndSliceAddr
+    // takes them off for the levels after it). WWHD_VK_MIP1_SWIZZLE_FIX=0: as before, for comparisons.
+    static const bool fix=!getenv("WWHD_VK_MIP1_SWIZZLE_FIX")||atoi(getenv("WWHD_VK_MIP1_SWIZZLE_FIX"))!=0;
+    if(level==1)return fix&&(s->mipAddr&0x700)&&Latte::TM_IsMacroTiled(guest_info(s,1).hwTileMode)?s->mipAddr&~0x700u:s->mipAddr;
     auto& cached = guest_level(s, level);
     if (cached.addressValid) return cached.address;
     uint32_t address=0,size=0;sint32 sub=0;
@@ -1411,7 +1440,7 @@ void upload_surface(Surface* s) {
     if(!s->dirty&&hash==s->contentHash)return;
     end_encoder();transition_image(s,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT);
     for(uint32_t level=0;level<s->mips;++level) {
-        std::vector<uint8_t> data;uint32_t w,h,slices;decode_level(s,level,mip_base(s,level),data,w,h,slices);
+        std::vector<uint8_t> data;uint32_t w,h,slices;decode_level(s,level,mip_base(s,level),data,w,h,slices);audit_level(s,level,data,mip_base(s,level));
         if (s->bcDecoded) { bc_decode_upload(s,level,data,w,h,slices); continue; }
         std::vector<VkBufferImageCopy> copies;std::vector<uint8_t> packed;
         bool threeD=s->imageType==VK_IMAGE_TYPE_3D;
