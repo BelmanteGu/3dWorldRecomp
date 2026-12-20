@@ -330,7 +330,7 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
         if (enabled) {
             SDLSensorManager.registerListener(mSensorManager, this,
                             mSensorManager.getDefaultSensor(sensortype),
-                            SensorManager.SENSOR_DELAY_GAME);
+                            SensorManager.SENSOR_DELAY_NORMAL /* only the screen rotation is read from it here */);
         } else {
             SDLSensorManager.unregisterListener(mSensorManager, this,
                             mSensorManager.getDefaultSensor(sensortype));

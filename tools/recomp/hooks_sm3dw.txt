@@ -6,3 +6,6 @@
 02637768  # nw::lyt Pane::Draw: which screen each layout root is drawn to
 @026377B4 # Pane::Draw: bctrl DrawSelf (clipping of content outside the 16:9 region starts)
 @026377B8 # ... and ends
+
+# The workers' end-of-job barrier: spins until every worker is done (runtime/src/sm3dw/worker_wait_sm3dw.cpp).
+026B9920

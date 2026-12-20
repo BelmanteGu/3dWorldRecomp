@@ -354,7 +354,7 @@ void init_pipeline_cache() try {
       const auto pack=path_environment_utf8("WWHD_VK_RECIPE_PACK");
       char translator[24];
       std::snprintf(translator,sizeof translator,"%016llx",(unsigned long long)vk::pack::translator_fingerprint());
-      set_recipe_pack_translator(translator);
+      set_recipe_pack_translator(translator, R.enabledFeatures.depthClamp);
       start_pipeline_worker(R.device, fingerprint, pipelineCachePath + ".recipes", bytes,
           headstart ? *headstart : config::game_dir + "/shadercache/headstart.bin",
           pack ? *pack : config::game_dir + "/shadercache/pipelines");
@@ -4375,7 +4375,11 @@ void run_main_loop() {
       titleFrames = frames;
       titleTime = now;
     }
+#ifdef __ANDROID__
+    SDL_Delay(4);  // 250 input polls a second: at 1 ms this thread took 7% of a Galaxy A32's CPU time
+#else
     SDL_Delay(1);
+#endif
   }
 }
 #endif  // WWHD_SDL_HOST

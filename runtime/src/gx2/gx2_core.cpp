@@ -621,7 +621,9 @@ static void fs_frame_end() {
         }
         if (half) {  // graceful degradation: one frame in 3 while the logic falls behind with one in 2
             if (!g_half_slow) {
-                halfSlowWindows = rate < 57 ? halfSlowWindows + 1 : 0;
+                // under 20 steps is a stall (loading), not a slow GPU, as above; from 52 on, 30 pictures a second with
+                // a logic a little behind look smoother than 20
+                halfSlowWindows = rate < 20 || rate >= 52 ? 0 : halfSlowWindows + 1;
                 if (halfProbing && rate >= 58) {
                     if (now - halfFastSince > std::chrono::seconds(4)) { halfProbing = false; halfProbeAfter = 20; LOG("[30fps] full speed at 30 fps again"); }
                 } else if (halfSlowWindows >= (halfProbing ? 1 : 3)) {
@@ -633,7 +635,7 @@ static void fs_frame_end() {
                     LOG("[30fps] the logic made %.1f steps/s with every other frame presented: one frame in 3 (20 fps)", rate);
                 }
             } else {
-                if (rate < 58) halfFastSince = now;
+                if (rate < 56) halfFastSince = now;
                 else if (now - halfFastSince > std::chrono::seconds(halfProbeAfter)) {
                     g_half_slow = false;
                     halfProbing = true;

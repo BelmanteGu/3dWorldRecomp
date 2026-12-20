@@ -18,6 +18,10 @@
 #include <vector>
 namespace gx2 { int present_divisor(); void set_uncapped(bool on); }  // gx2/gx2.h
 
+#ifdef WWHD_PGO_GENERATE
+extern "C" void __llvm_profile_set_filename(const char*);
+extern "C" int __llvm_profile_write_file(void);
+#endif
 namespace bench {
 uint32_t g_draws = 0;
 namespace {
@@ -232,6 +236,11 @@ static void finish() {
             (unsigned long long)shaders, (unsigned long long)pipes, (unsigned long long)warm);
     }
     if (FILE* s = fopen((dir + "/summary.txt").c_str(), "w")) { fputs(sum.c_str(), s); fclose(s); }
+#ifdef WWHD_PGO_GENERATE
+    // the app never exits in an orderly way on Android: the recorded profile is written here
+    __llvm_profile_set_filename("captures/pgo-main.profraw");
+    LOG("[pgo] profile written: %s", __llvm_profile_write_file() == 0 ? "ok" : "FAILED");
+#endif
     LOG("[bench] done\n%s", sum.c_str());
     fputs(sum.c_str(), stdout);
     fflush(stdout);

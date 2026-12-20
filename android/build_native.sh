@@ -45,7 +45,17 @@ ninja="$(command -v ninja || true)"
 out="${OUT:-$here/build}/game"
 cpu="${CPU:-generic}"
 flags=()
-if [ "$cpu" != generic ]; then flags=("-DCMAKE_C_FLAGS=-mcpu=$cpu" "-DCMAKE_CXX_FLAGS=-mcpu=$cpu"); fi
+cflags=
+if [ "$cpu" != generic ]; then cflags="-mcpu=$cpu"; fi
+# PGO=generate: records which code runs; a finished benchmark (WWHD_BENCH) writes captures/pgo-main.profraw.
+# PGO=FILE.profdata (llvm-profdata merge): optimizes with that record. Made from your game: keep it local.
+case "${PGO:-}" in
+"") ;;
+generate) cflags="$cflags -fprofile-generate"; flags+=("-DCMAKE_SHARED_LINKER_FLAGS=-fprofile-generate" "-DWWHD_PGO_GENERATE=ON") ;;
+*) [ -f "$PGO" ] || { echo "no profile at $PGO"; exit 1; }
+   cflags="$cflags -fprofile-use=$PGO -Wno-profile-instr-out-of-date -Wno-profile-instr-unprofiled -Wno-backend-plugin" ;;
+esac
+if [ -n "$cflags" ]; then flags+=("-DCMAKE_C_FLAGS=$cflags" "-DCMAKE_CXX_FLAGS=$cflags"); fi
 
 echo "== game (libmain.so), NDK $(basename "$ndk"), CPU $cpu"
 mkdir -p "$out"

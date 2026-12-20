@@ -123,7 +123,11 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             @Override public void run() {
                 syncTouchState();
                 maybeShowHint();
-                invalidate();
+                // only when the buttons shown changed: a redraw of this full-screen view ten times a second
+                // kept the interface threads busy next to the game (every touch redraws by itself)
+                long now = editing ? 1 : 0;
+                if (active()) for (int i = 0; i < controls.size(); ++i) if (usable(controls.get(i))) now |= 2L << i;
+                if (now != drawnState) { drawnState = now; invalidate(); }
                 postDelayed(this, 100);
             }
         };
@@ -487,6 +491,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             if (active()) update();
         } catch (UnsatisfiedLinkError ignored) { /* SDL has not loaded the native library yet. */ }
     }
+
+    private long drawnState = -1;  // which buttons the last refresh found shown
 
     private void maybeShowHint() {
         if (!(getParent() instanceof android.widget.RelativeLayout) || !hintPolicy.claim(controller)) return;

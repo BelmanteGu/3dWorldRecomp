@@ -217,8 +217,12 @@ if(ANDROID AND WWHD_GAME_RPX STREQUAL "RedCarpet.rpx")
   target_link_options(wwhd PRIVATE -Wl,-Bsymbolic)
   target_compile_options(gamecode PRIVATE -fno-semantic-interposition)
 endif()
+option(WWHD_PGO_GENERATE "the build records a profile (android/build_native.sh PGO=generate)" OFF)
+if(WWHD_PGO_GENERATE)
+  target_compile_definitions(wwhd PRIVATE WWHD_PGO_GENERATE=1)
+endif()
 if(WWHD_GAME_RPX STREQUAL "RedCarpet.rpx")
-  target_sources(wwhd PRIVATE runtime/src/sm3dw/aspect_sm3dw.cpp runtime/src/sm3dw/interp_sm3dw.cpp)  # Super Mario 3D World hooks
+  target_sources(wwhd PRIVATE runtime/src/sm3dw/aspect_sm3dw.cpp runtime/src/sm3dw/interp_sm3dw.cpp runtime/src/sm3dw/worker_wait_sm3dw.cpp)  # Super Mario 3D World hooks
 endif()
 target_compile_options(wwhd PRIVATE -Wall -Wno-unused-function -Wno-unused-variable -ffp-contract=off)
 if(NOT TARGET ZLIB::ZLIB)
