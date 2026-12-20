@@ -161,7 +161,10 @@ def main(argv):
     first, second = entry(source), entry(target)
     hits = first is not None and second is not None
     if hits and first is not second:
-        for key in (first.keys() & second.keys()) - {"CourseId", "StageId"}:
+        stay = {"CourseId", "StageId"}
+        if target.startswith(("KinopioHouse", "FairyHouse", "RouletteRoom")):
+            stay.add("StageType")  # the map opens a course here, not a house: with the type of a house nothing happens
+        for key in (first.keys() & second.keys()) - stay:
             a, b = first[key], second[key]
             patched[a:a + 4], patched[b:b + 4] = sarc[b:b + 4], sarc[a:a + 4]
     if not hits:
