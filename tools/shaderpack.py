@@ -8,6 +8,8 @@ usage:
   shaderpack.py retag OUT PACK REFERENCE     PACK for the build that recorded REFERENCE (another glslang version: the
                                              PC's and the APK's differ, and the game ignores a pack with the other's
                                              fingerprint). Refused unless every shader both have is the same one
+  shaderpack.py stamp OUT PACK 4 16.0.0      PACK for a build of translator version 4 with glslang 16.0.0 (the APK), without
+                                             a pack recorded there; the options (NaN rules) stay those of PACK
   shaderpack.py noloops OUT PACK             PACK without the shaders that have a loop (translator version 4 changed
                                              only those): then retag makes a version 3 pack serve a version 4 build
 
@@ -163,6 +165,30 @@ def retag(out, pack_path, reference_path, least=100):
     print("%s: fingerprint %016x, %d shaders in common checked" % (out, target, len(common)))
 
 
+def expected(translator, options, glslang, sizes):
+    """The fingerprint a build expects (shader_pack.cpp fingerprint, shaders.cpp cache_fingerprint): translator version, its
+    option bits (8: the R600's NaN rules, every phone), the glslang version, the sizes of the structs kept as raw bytes"""
+    h = 14695981039346656037
+    for c in b"WWVKSC02:glsl450:vk1.1:spv1.3:noopt:resources1:strictmul1:finite1:\0":
+        h = ((h ^ c) * 1099511628211) & M64
+    spirv = (options << 8) ^ h ^ (glslang[0] << 48) ^ (glslang[1] << 32) ^ (glslang[2] << 16)
+    return fast_hash(struct.pack("<6Q", translator, spirv, *sizes, 18))
+
+
+def stamp(out, pack_path, translator, glslang):
+    """PACK for a build with another glslang, when no pack of that build is at hand: only if PACK is this translator's"""
+    sizes, here = (316, 37, 196), parse(pack_path)[0]
+    known = [(o, g) for o in (0, 8) for g in ((16, 6, 0), (16, 0, 0)) if expected(translator, o, g, sizes) == here]
+    if not known:
+        sys.exit("%s: fingerprint %016x is not translator %d with known options" % (pack_path, here, translator))
+    target = expected(translator, known[0][0], glslang, sizes)
+    data = bytearray(open(pack_path, "rb").read()[:-8])
+    struct.pack_into("<Q", data, 8, target)
+    data += struct.pack("<Q", fast_hash(bytes(data)))
+    open(out, "wb").write(data)
+    print("%s: fingerprint %016x (options %d, glslang %d.%d.%d)" % (out, target, known[0][0], *glslang))
+
+
 def main(argv):
     if len(argv) == 3 and argv[1] == "info":
         info(argv[2])
@@ -170,6 +196,8 @@ def main(argv):
         diff(argv[2], argv[3])
     elif len(argv) == 4 and argv[1] == "noloops":
         noloops(argv[2], argv[3])
+    elif len(argv) == 6 and argv[1] == "stamp":
+        stamp(argv[2], argv[3], int(argv[4]), tuple(int(v) for v in argv[5].split(".")))
     elif len(argv) == 5 and argv[1] == "retag":
         retag(argv[2], argv[3], argv[4])
     elif len(argv) >= 4 and argv[1] == "merge":
