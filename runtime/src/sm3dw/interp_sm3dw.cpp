@@ -41,6 +41,7 @@
 #include "../write_watch.h"
 #include "guest_addr.h"
 #include "../frame_causes.h"
+#include "../savestate.h"
 
 extern "C" {
 void f_024DB2B8_orig(Cpu* c);  // procFrame_
@@ -791,6 +792,9 @@ using namespace sm3dw_interp;
 
 extern "C" void hook_024DB2B8(Cpu* c) {
     const uint32_t self = c->r[3];
+    // save states (F1 menu, Shift+F1..F5 / F2..F5, crash recovery): saved and loaded here, between
+    // two of the game's frames, where every guest thread can be stopped at a known point
+    ss::service(c);
     g_frame_t0 = std::chrono::steady_clock::now();
     g_frame_work_ms = 0;
     if (probe_frame()) g_order.clear();
