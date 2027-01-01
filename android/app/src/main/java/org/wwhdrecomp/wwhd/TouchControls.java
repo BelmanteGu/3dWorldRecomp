@@ -36,6 +36,10 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private static final int BACK = 4, START = 6,
             LEFT_SHOULDER = 9, RIGHT_SHOULDER = 10, DPAD_UP = 11, DPAD_DOWN = 12, DPAD_LEFT = 13, DPAD_RIGHT = 14;
     private static final int KIND_BUTTON = 0, KIND_STICK = 1, KIND_TRIGGER = 2, KIND_TOGGLE = 3, KIND_FACE = 4, KIND_BLOW = 5;
+    // Super Mario 3D World's own buttons (the "mario" layout, with the icons in assets/touch/*.png): run (Y; held runs,
+    // a tap attacks, a swipe up keeps it running), crouch (ZL; sliding onto jump adds A: long jump, onto run adds Y:
+    // roll) and the camera (dragging moves the right stick)
+    private static final int KIND_RUN = 6, KIND_CROUCH = 7, KIND_CAMERA = 8;
     // KIND_FACE codes: the Wii U button drawn on it (touch_face.h sends the pad button the controls
     // mapping binds to it, so the drawn A is the Wii U's A with either face-button preset)
     private static final int FACE_A = 0, FACE_B = 1, FACE_X = 2, FACE_Y = 3;
@@ -48,6 +52,9 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         float cx, cy, r;
         boolean pressed;
         float sx, sy;  // stick position -1..1
+        android.graphics.Bitmap icon;  // mario layout
+        float tx, ty;                  // where the finger came down (run swipe, camera drag)
+        boolean addA, addY;            // crouch slid onto jump / run
         Control(int kind, int code, String label, int group, float ox, float oy, float fr) {
             this.kind = kind; this.code = code; this.label = label; this.group = group; this.ox = ox; this.oy = oy; this.fr = fr;
         }
@@ -55,10 +62,21 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     // The groups the editor moves, and their default anchors as fractions of the width / height: left stick,
     // right stick, A B X Y, D-pad, ZL, L, R, ZR, minus, plus, blow (only with Options > Controls > Blow: Button). Offsets inside a group are in short-side units,
     // so the A B X Y diamond and the D-pad cross are as wide as they are tall on any screen.
-    private static final float[][] GROUPS = {{0.14f, 0.70f}, {0.68f, 0.80f}, {0.86f, 0.58f}, {0.14f, 0.36f},
+    private static final float[][] WIIU_GROUPS = {{0.14f, 0.70f}, {0.68f, 0.80f}, {0.86f, 0.58f}, {0.14f, 0.36f},
             {0.19f, 0.15f}, {0.30f, 0.15f}, {0.70f, 0.15f}, {0.81f, 0.15f}, {0.42f, 0.92f}, {0.58f, 0.92f},
             {0.93f, 0.33f}};
-    private final float[][] anchor = new float[GROUPS.length][2];
+    // mario layout: stick, jump, run, crouch, camera, item, pause, blow
+    private static final float[][] MARIO_GROUPS = {{0.16f, 0.70f}, {0.89f, 0.76f}, {0.745f, 0.85f}, {0.77f, 0.58f},
+            {0.91f, 0.44f}, {0.70f, 0.12f}, {0.82f, 0.12f}, {0.58f, 0.12f}};
+    private float[][] GROUPS = WIIU_GROUPS;
+    private String groupKey = "group_";
+    private boolean mario;         // the layout with Super Mario 3D World's icons
+    private boolean runLocked;     // the run button swiped up: held until the next tap
+    private Control jumpC, runC, stickC;
+    private boolean stickFloating; // the stick sits where the finger came down, not at its anchor
+    private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final android.graphics.RectF iconBox = new android.graphics.RectF();
+    private float[][] anchor = new float[GROUPS.length][2];
     private float scale = 1f, opacity = 1f;
     private boolean editing;
     private Runnable editDone;
@@ -94,6 +112,11 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             for (int id : inputs.getInputDeviceIds()) controller |= isController(InputDevice.getDevice(id));
             SDLControllerManager.requestDeviceRefresh();
         }
+        if (buildMario(context)) {
+            toggle = new Control(KIND_TOGGLE, 0, "", 0, 0, 0, 0f);
+            finishSetup();
+            return;
+        }
         controls.add(new Control(KIND_STICK, 0, "", 0, 0, 0, 0.13f));
         controls.add(new Control(KIND_STICK, 1, "", 1, 0, 0, 0.11f));
         // A B X Y where a Wii U GamePad has them: a diamond, the same distance across and down
@@ -118,6 +141,10 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         // the old show/hide button: kept as an object (the touch code knows it) but never drawn or hit; the
         // in-game menu shows and hides the buttons now
         toggle = new Control(KIND_TOGGLE, 0, "", 0, 0, 0, 0f);
+        finishSetup();
+    }
+
+    private void finishSetup() {
         loadLayout();
         refresh = new Runnable() {
             @Override public void run() {
@@ -135,6 +162,41 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         text.setTextAlign(Paint.Align.CENTER);
         text.setFakeBoldText(true);
         edge.setStyle(Paint.Style.STROKE);
+    }
+
+    // The Super Mario 3D World layout: only in that app and with every icon in the APK (android/app/local-assets/touch,
+    // not in git: the art is the player's own). Anything missing: the Wii U layout, as before.
+    private boolean buildMario(Context context) {
+        if (!context.getPackageName().contains("sm3dw")) return false;
+        final String[] names = {"stick", "jump", "run", "crouch", "camera", "item", "pause", "blow"};
+        final android.graphics.Bitmap[] icons = new android.graphics.Bitmap[names.length];
+        for (int i = 0; i < names.length; ++i) {
+            try (java.io.InputStream in = context.getAssets().open("touch/" + names[i] + ".png")) {
+                icons[i] = android.graphics.BitmapFactory.decodeStream(in);
+            } catch (java.io.IOException e) { return false; }
+            if (icons[i] == null) return false;
+        }
+        mario = true;
+        GROUPS = MARIO_GROUPS;
+        groupKey = "mario_group_";
+        anchor = new float[GROUPS.length][2];
+        stickC = add(new Control(KIND_STICK, 0, "", 0, 0, 0, 0.13f), icons[0]);
+        jumpC = add(new Control(KIND_FACE, FACE_A, "", 1, 0, 0, 0.10f), icons[1]);
+        runC = add(new Control(KIND_RUN, FACE_Y, "", 2, 0, 0, 0.075f), icons[2]);
+        add(new Control(KIND_CROUCH, 0, "", 3, 0, 0, 0.072f), icons[3]);
+        add(new Control(KIND_CAMERA, 1, "", 4, 0, 0, 0.065f), icons[4]);
+        add(new Control(KIND_BUTTON, BACK, "", 5, 0, 0, 0.052f), icons[5]);   // the stored item (Wii U: -)
+        add(new Control(KIND_BUTTON, START, "", 6, 0, 0, 0.05f), icons[6]);   // pause (+)
+        add(new Control(KIND_BLOW, 0, "", 7, 0, 0, 0.052f), icons[7]);
+        return true;
+    }
+
+    private Control add(Control c, android.graphics.Bitmap icon) { c.icon = icon; controls.add(c); return c; }
+
+    // the floating stick: a first touch on the left of the screen, below the top corner (the view button) and on no button
+    private boolean stickZone(float x, float y) {
+        final float corner = Math.min(getWidth(), getHeight()) * 0.24f;
+        return mario && x < getWidth() * 0.45f && !(x < corner && y < corner);
     }
 
     @Override protected void onDetachedFromWindow() {
@@ -161,17 +223,18 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         final int w = getWidth(), h = getHeight();
         final float s = Math.min(w, h) * scale;
         for (Control c : controls) {
+            c.r = c.fr * s;
+            if (c == stickC && stickFloating) continue;
             c.cx = anchor[c.group][0] * w + c.ox * s;
             c.cy = anchor[c.group][1] * h + c.oy * s;
-            c.r = c.fr * s;
         }
     }
 
     /** The saved layout, size and opacity (the editor and Options > Controls change them). */
     public void loadLayout() {
         for (int g = 0; g < GROUPS.length; ++g) {
-            anchor[g][0] = prefs.getFloat("group_" + g + "_x", GROUPS[g][0]);
-            anchor[g][1] = prefs.getFloat("group_" + g + "_y", GROUPS[g][1]);
+            anchor[g][0] = prefs.getFloat(groupKey + g + "_x", GROUPS[g][0]);
+            anchor[g][1] = prefs.getFloat(groupKey + g + "_y", GROUPS[g][1]);
         }
         SharedPreferences menu = getContext().getSharedPreferences(MenuOptions.PREFS, Context.MODE_PRIVATE);
         scale = MenuOptions.parse(menu.getString("touch_size", "100"), 100) / 100f;
@@ -182,7 +245,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
 
     private void saveLayout() {
         SharedPreferences.Editor ed = prefs.edit();
-        for (int g = 0; g < GROUPS.length; ++g) ed.putFloat("group_" + g + "_x", anchor[g][0]).putFloat("group_" + g + "_y", anchor[g][1]);
+        for (int g = 0; g < GROUPS.length; ++g) ed.putFloat(groupKey + g + "_x", anchor[g][0]).putFloat(groupKey + g + "_y", anchor[g][1]);
         ed.apply();
     }
 
@@ -190,7 +253,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     public void startEditing(Runnable done) {
         editing = true;
         editDone = done;
-        for (Control c : controls) { c.pressed = false; c.sx = 0; c.sy = 0; }
+        for (Control c : controls) { c.pressed = false; c.sx = 0; c.sy = 0; c.addA = c.addY = false; } runLocked = false; if (stickFloating) { stickFloating = false; placeAll(); }
         sendBlow(false);
         owner.clear();
         try { nativeDetachPad(); } catch (UnsatisfiedLinkError ignored) {}
@@ -282,6 +345,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private final android.graphics.RectF pill = new android.graphics.RectF();
 
     private void drawControl(Canvas canvas, Control c) {
+        if (c.icon != null) { drawIcon(canvas, c); return; }
         if (face == null) {
             try { face = getResources().getFont(R.font.baloo2); } catch (RuntimeException e) { face = android.graphics.Typeface.DEFAULT_BOLD; }
             face = android.graphics.Typeface.create(face, 800, false);
@@ -319,6 +383,29 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         text.setColor(alpha(INK));
         text.setTextSize(c.r * (c.label.length() > 1 ? 0.8f : 1.05f));
         canvas.drawText(c.label, c.cx, c.cy - (text.descent() + text.ascent()) / 2, text);
+    }
+
+    // mario layout: the icon itself (no plate), brighter and a little larger while pressed; the stick's icon is its
+    // base and a white knob shows where it points
+    private void drawIcon(Canvas canvas, Control c) {
+        final boolean on = c.pressed || (editing && c.group == dragGroup) || (c.kind == KIND_RUN && runLocked);
+        final float grow = on ? 1.1f : 1f, half = c.r * 1.12f * grow;
+        final float a = Math.max(0.15f, Math.min(1f, opacity)) * (on ? 1f : 0.82f);
+        iconPaint.setAlpha(Math.round(255 * a));
+        iconBox.set(c.cx - half, c.cy - half, c.cx + half, c.cy + half);
+        canvas.drawBitmap(c.icon, null, iconBox, iconPaint);
+        if (c.kind == KIND_STICK) {
+            float kx = c.cx + c.sx * c.r * 0.6f, ky = c.cy + c.sy * c.r * 0.6f;
+            fill.setColor(alpha(SHADOW));
+            canvas.drawCircle(kx, ky + c.r * 0.03f, c.r * 0.3f, fill);
+            fill.setColor(alpha(c.pressed ? WHITE_PRESSED : 0xB0FFFFFF));
+            canvas.drawCircle(kx, ky, c.r * 0.3f, fill);
+        }
+        if (c.kind == KIND_RUN && runLocked) {  // running kept: a golden ring
+            edge.setColor(alpha(0xFFFFC83D));
+            edge.setStrokeWidth(c.r * 0.1f);
+            canvas.drawCircle(c.cx, c.cy, c.r * 1.18f, edge);
+        }
     }
 
     private Control hit(float x, float y) {
@@ -374,6 +461,11 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                 final int id = event.getPointerId(index);
                 final float x = event.getX(index), y = event.getY(index);
                 Control c = hit(x, y);
+                if (c == null && stickZone(x, y) && !stickC.pressed) {
+                    c = stickC;  // the stick comes to the finger
+                    stickFloating = true;
+                    c.cx = x; c.cy = y;
+                }
                 owner.put(id, c);
                 if (c == null && action == MotionEvent.ACTION_DOWN) {
                     // The first finger on no control: decline the gesture so the view under it takes it
@@ -390,7 +482,9 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                     toggleTo = !wasActive;  // hidden for a controller: the button brings them back
                 } else {
                     c.pressed = true;
+                    c.tx = x; c.ty = y;
                     if (c.kind == KIND_STICK) moveStick(c, x, y);
+                    if (c.kind == KIND_RUN && runLocked) runLocked = false;  // a tap ends the kept run (and attacks)
                 }
                 break;
             }
@@ -401,6 +495,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                     Control c = owner.get(id);
                     if (c == null) forward(event, i, MotionEvent.ACTION_MOVE);
                     else if (c.kind == KIND_STICK) moveStick(c, event.getX(i), event.getY(i));
+                    else moveMario(c, event.getX(i), event.getY(i));
                 }
                 break;
             case MotionEvent.ACTION_UP:
@@ -415,7 +510,9 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                     owner.remove(id);
                     if (c == null) { forward(event, i, all ? MotionEvent.ACTION_CANCEL : action); continue; }
                     c.pressed = false;
-                    if (c.kind == KIND_STICK) { c.sx = 0; c.sy = 0; }
+                    c.addA = c.addY = false;
+                    if (c.kind == KIND_STICK || c.kind == KIND_CAMERA) { c.sx = 0; c.sy = 0; }
+                    if (c == stickC && stickFloating) { stickFloating = false; placeAll(); }
                     if (c == toggle && !all) setShown(toggleTo);
                 }
                 break;
@@ -426,6 +523,18 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         update();
         invalidate();
         return true;
+    }
+
+    private void moveMario(Control c, float x, float y) {
+        if (c.kind == KIND_RUN) {
+            if (c.ty - y > c.r * 0.9f) runLocked = true;  // swiped up: keeps running after the finger leaves
+        } else if (c.kind == KIND_CROUCH) {
+            c.addA = jumpC != null && near(jumpC, x, y, 1.0f);  // crouch, then jump: long jump
+            c.addY = runC != null && near(runC, x, y, 1.0f);    // crouch, then run: roll
+        } else if (c.kind == KIND_CAMERA) {
+            float dx = (x - c.tx) / (c.r * 1.6f), dy = (y - c.ty) / (c.r * 1.6f);
+            c.sx = Math.max(-1f, Math.min(1f, dx)); c.sy = Math.max(-1f, Math.min(1f, dy));
+        }
     }
 
     // a touch for the game: the same call SDLSurface makes (coordinates 0..1 of the view)
@@ -441,7 +550,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     public void setShown(boolean on) {
         shown = on;
         prefs.edit().putBoolean("touch_controls", on).apply();
-        for (Control c : controls) { c.pressed = false; c.sx = 0; c.sy = 0; }
+        for (Control c : controls) { c.pressed = false; c.sx = 0; c.sy = 0; c.addA = c.addY = false; } runLocked = false; if (stickFloating) { stickFloating = false; placeAll(); }
         sendBlow(false);
         for (int i = owner.size() - 1; i >= 0; i--) if (owner.valueAt(i) != null && owner.valueAt(i) != toggle) owner.removeAt(i);
         nativeShowControls(on);
@@ -478,7 +587,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             final boolean visible = (state & 1) != 0, controlsShown = (state & 2) != 0, open = (state & 4) != 0;
             if (buttonsVisible == visible && shown == controlsShown && settingsOpen == open) return;
             buttonsVisible = visible; shown = controlsShown; settingsOpen = open;
-            for (Control c : controls) { c.pressed = false; c.sx = 0; c.sy = 0; }
+            for (Control c : controls) { c.pressed = false; c.sx = 0; c.sy = 0; c.addA = c.addY = false; } runLocked = false; if (stickFloating) { stickFloating = false; placeAll(); }
             sendBlow(false);
             for (int i = owner.size() - 1; i >= 0; --i) {
                 if (owner.valueAt(i) != null) owner.removeAt(i);
@@ -532,7 +641,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         SDLControllerManager.requestDeviceRefresh();
         if (controller || !isController(InputDevice.getDevice(id))) return;
         controller = true;
-        for (Control c : controls) { c.pressed = false; c.sx = 0; c.sy = 0; }
+        for (Control c : controls) { c.pressed = false; c.sx = 0; c.sy = 0; c.addA = c.addY = false; } runLocked = false; if (stickFloating) { stickFloating = false; placeAll(); }
         sendBlow(false);
         for (int i = owner.size() - 1; i >= 0; i--) if (owner.valueAt(i) != null && owner.valueAt(i) != toggle) owner.removeAt(i);
         if (shown) { nativeDetachPad(); lastButtons = -1; }
@@ -564,6 +673,13 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             else if (c.kind == KIND_FACE && c.pressed) face |= 1 << c.code;
             else if (c.kind == KIND_TRIGGER && c.pressed) { if (c.code == 0) lt = 1; else rt = 1; }
             else if (c.kind == KIND_STICK) { if (c.code == 0) { lx = c.sx; ly = c.sy; } else { rx = c.sx; ry = c.sy; } }
+            else if (c.kind == KIND_RUN) { if (c.pressed || runLocked) face |= 1 << FACE_Y; }
+            else if (c.kind == KIND_CROUCH && c.pressed) {
+                lt = 1;
+                if (c.addA) face |= 1 << FACE_A;
+                if (c.addY) face |= 1 << FACE_Y;
+            }
+            else if (c.kind == KIND_CAMERA) { rx = c.sx; ry = c.sy; }
         }
         buttons |= face << 16;  // (only for the change check below)
         if (buttons == lastButtons && lx == lastLx && ly == lastLy && rx == lastRx && ry == lastRy && lt == lastLt && rt == lastRt)
