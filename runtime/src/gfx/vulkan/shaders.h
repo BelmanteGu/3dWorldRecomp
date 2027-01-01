@@ -48,6 +48,7 @@ struct Shader {
     bool ready() const { return dec && (!spirv.empty() || binary) && error.empty(); }
 };
 // Render-thread-only lookup; recorded pipeline identity, never program hash.
+void preload_disk_cache();  // the saved shaders are read beside the start of the game
 const Shader* find_pipeline_shader(uint64_t pipelineId, bool vertex);
 void select_renderer();
 // Pass the renderer frame to revalidate program bytes once per frame. Omitting
@@ -86,7 +87,7 @@ ShaderStats shader_stats();
 // Render-thread-only checkpoint schedules one immutable disk worker after quiet frames.
 // Explicit save joins that worker and synchronously saves the latest revision.
 // Disk cache retains SPIR-V only; decompiler metadata is always rebuilt safely.
-void checkpoint_shader_cache(uint64_t frame);
+void checkpoint_shader_cache(uint64_t frame, bool save = true);
 bool shader_cache_dirty();
 uint64_t shader_cache_changed_frame();
 bool save_shader_cache();

@@ -24,6 +24,7 @@ bool done();
 bool pad(uint64_t frame, uint32_t& buttons, float& lx, float& ly);
 // the game opened a file (guest path): lets the benchmark see which stage is loading
 void note_file_open(const char* guestPath);
+bool in_stage();                        // a course (or the title scene) is loaded, not the world map; any mode
 // WWHD_BENCH_STAGELIST=host file (stage tour, tools/bench/sm3dw_stage_tour.sh): read instead of the game's
 // SystemData/StageList.szs (a copy whose circus course loads another stage, tools/bench/stage_list_patch.py).
 // Returns the host path to read, or empty.

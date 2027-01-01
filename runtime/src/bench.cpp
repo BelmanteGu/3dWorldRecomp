@@ -81,7 +81,13 @@ void init() {
         (unsigned long long)g_frames, g_out.c_str());
 }
 
+// the last course map archive the game opened: a course, or the world map (CourseSelect*, WorldMap*)
+std::atomic<bool> g_in_stage{false};
+bool in_stage() { return g_in_stage.load(std::memory_order_relaxed); }
+
 void note_file_open(const char* p) {
+    if (p) if (const char* s = strstr(p, "StageData/"); s && strstr(s, "Map1.szs"))
+        g_in_stage.store(!strstr(s, "CourseSelect") && !strstr(s, "WorldMap"), std::memory_order_relaxed);
     if (!active() || g_phase.load() != kMenus || !p) return;
     const char* s = strstr(p, "StageData/");
     if (!s) return;

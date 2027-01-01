@@ -48,6 +48,7 @@
 #include "buffer_cache.h"
 #include "render_prof.h"
 #include "bench.h"
+#include "app_menu.h"
 #include "perf_metrics.h"
 #include "report_header.h"
 #include "present.h"
@@ -2962,8 +2963,13 @@ void swap() {
   buffer_cache_end_frame();
   report_gpu_timestamps();
   perf_hint::frame_done();
-  checkpoint_pipeline_cache();
-  vk::checkpoint_shader_cache(R.frame);
+  // Reading the driver's whole cache (tens of MB) holds this thread for about a third of a second on a phone (MK8
+  // port): never in a course. What is new is saved on the world map, in the app menu, or when the app is left
+  // (save_pipeline_cache). WWHD_VK_SAVE_IN_COURSE=1: as before, every 120 frames after something new.
+  static const bool inCourseToo = [] { const char* e = getenv("WWHD_VK_SAVE_IN_COURSE"); return e && *e == '1'; }();
+  const bool quiet = inCourseToo || !bench::in_stage() || app_menu::paused();
+  if (quiet) checkpoint_pipeline_cache();
+  vk::checkpoint_shader_cache(R.frame, quiet);
   latch_res_scale();
   if(perf_enabled()) {
     ++swapPhaseTiming[4].count;
@@ -3770,6 +3776,7 @@ static void init_device(std::vector<const char *> extensions,
       R.secondaryQueue ? "dedicated queue" : "unavailable; shared queue compatibility path",
       R.queueFamily,R.secondaryQueueFamily);
 #endif
+  vk::preload_disk_cache();
   init_pipeline_cache();
   for (auto& slot:R.submissions) {
   VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};

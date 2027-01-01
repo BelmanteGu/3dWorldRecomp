@@ -229,9 +229,18 @@ bool read_whole_file(const std::string& path, std::vector<uint8_t>& bytes) {
     fclose(file);
     return read;
 }
+// The file is tens of MB and its checksums go byte by byte: read when the first new shader asked for it, in the
+// middle of a course, that was half a second on a Mac and seconds on a phone (MK8 port). So a thread reads it while
+// the game starts (preload_disk_cache). Never destroyed: with a shader pack a whole session may ask for no new
+// shader, and a joinable std::thread destroyed at exit would end the process with std::terminate.
+std::thread* diskPreload = nullptr;
+void read_disk_cache();
 void initialize_disk_cache() {
     if(diskInitialized) return;
     diskInitialized=true;
+    if(diskPreload) diskPreload->join(); else read_disk_cache();
+}
+void read_disk_cache() {
     auto start=std::chrono::steady_clock::now();
     try {
         const auto overrideStorage=path_environment_utf8("WWHD_VK_SHADER_CACHE");
@@ -248,6 +257,7 @@ void initialize_disk_cache() {
             ++stats.diskLoads; diskBytes=bytes.size();
         }
     } catch(...) { diskShaders.clear(); diskBytes=40; }
+    ::log_msg("[vulkan] %zu saved shaders read in %lld ms", diskShaders.size(), (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count());
     stats.diskLoadNs+=std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now()-start).count();
 }
@@ -1404,6 +1414,11 @@ Shader* translate(const uint32_t* regs, bool vertex, LatteFetchShader* fetch, ui
     return shader;
 }
 
+void preload_disk_cache() {
+    if (diskInitialized || diskPreload) return;
+    diskPreload = new std::thread(read_disk_cache);
+}
+
 const Shader* find_pipeline_shader(uint64_t pipelineId, bool vertex) {
     return resolve_pipeline_shader_identity(pipelineId, vertex, shaders, variants,
         [](const Shader& a, const Shader& b) { return same_output(a, b); });
@@ -1506,9 +1521,10 @@ bool save_shader_cache() {
         return result.saved;
     } catch(...) { return false; }
 }
-void checkpoint_shader_cache(uint64_t frame) {
+void checkpoint_shader_cache(uint64_t frame, bool save) {
     poll_shader_binaries(frame);
     pack::flush(frame);
+    if (!save) return;  // in a course: the new shaders are kept and saved on the map, in the app menu or on leaving
     pack::checkpoint(frame);
     finish_disk_save(false);
     if(diskSaveJob.valid() || !diskDirty || diskPath.empty() || diskChangedFrame==~uint64_t{0} ||

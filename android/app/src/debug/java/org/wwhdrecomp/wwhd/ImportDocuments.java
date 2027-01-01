@@ -15,7 +15,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** Authored streaming documents, compiled only into debug APKs. */
 public final class ImportDocuments extends DocumentsProvider {
-    public static final String AUTHORITY = "org.wwhdrecomp.wwhd.import-fixture";
+    /** The manifest's ${applicationId}.import-fixture: one per app, so that two of these builds can be installed. */
+    public static String authority(android.content.Context c) { return c.getPackageName() + ".import-fixture"; }
     public static final ConcurrentHashMap<String, AtomicInteger> OPENS = new ConcurrentHashMap<>();
     private static final String[] DOC = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
         Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED};
