@@ -139,7 +139,7 @@ bool isolatedSourceLinear=false;
 std::optional<std::pair<size_t,uint64_t>> isolatedSnapshotSubmission;
 #endif
 PresentTiming screenTiming[2];
-constexpr size_t maxPipelineCacheBytes = 64u * 1024u * 1024u;
+constexpr size_t maxPipelineCacheBytes = 256u * 1024u * 1024u;  // above it the cache is not saved and every start compiles again
 std::string pipelineCachePath;
 uint64_t pipelineCacheAttemptFrame = 0;
 bool compatible_pipeline_cache(const std::vector<uint8_t>& bytes) {
@@ -482,6 +482,27 @@ void checkpoint_pipeline_cache() try {
   LOG("[vulkan cache] checkpoint skipped after error: %s",error.what());
 }
 } // namespace
+// The preparation's cache, written while it runs and when it ends (pipeline_worker.cpp, wait_startup_pipelines):
+// if Android ends the app during a long first preparation (Galaxy A32: 300 s), the next start continues from
+// there instead of compiling everything again. Called before the game's frames begin, so no other cache write runs.
+void persist_pipeline_cache_data(VkPipelineCache cache, const char* why) try {
+  if (!cache || pipelineCachePath.empty()) return;
+  const auto started = std::chrono::steady_clock::now();
+  size_t size = 0;
+  if (vkGetPipelineCacheData(R.device, cache, &size, nullptr) != VK_SUCCESS || size < 16 + VK_UUID_SIZE ||
+      size > maxPipelineCacheBytes) return;
+  std::vector<uint8_t> bytes(size);
+  if (vkGetPipelineCacheData(R.device, cache, &size, bytes.data()) != VK_SUCCESS) return;
+  bytes.resize(size);
+  if (!compatible_pipeline_cache(bytes)) return;
+  poll_pipeline_cache_write(true);
+  const auto result = write_pipeline_cache(std::move(bytes), pipelineCachePath, 0, 0);
+  LOG("[vulkan warmup] pipeline cache %s: %zu bytes, %.0f ms%s%s", why, size,
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count(),
+      result.written ? "" : ", not written: ", result.written ? "" : result.error.c_str());
+} catch (const std::exception& error) {
+  LOG("[vulkan warmup] pipeline cache not saved: %s", error.what());
+}
 void save_pipeline_cache(bool shutdown) try {
   // Explicit shutdown/checkpoint waits before _Exit, then persists any newer
   // revision created while the periodic job was running.

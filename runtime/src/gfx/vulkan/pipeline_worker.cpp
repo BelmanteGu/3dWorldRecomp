@@ -248,7 +248,18 @@ std::vector<std::shared_ptr<PipelineRecipe>> read_recipe_pack(Worker& w, size_t&
   // clamp), and take_warm_pipeline compares the whole state before a draw uses the pipeline.
   if (g_recipePack != "0" && !g_recipeAsset.empty()) {
     size_t size = 0;
-    if (void* asset = SDL_LoadFile(g_recipeAsset.c_str(), &size)) {
+    void* asset = SDL_LoadFile(g_recipeAsset.c_str(), &size);
+    // A GPU with depth clamp (Adreno) and no -clamp list: the -noclamp one (recorded for a Mali) still serves every
+    // pipeline that does not depend on it; take_warm_pipeline compares the whole state, the others go unused.
+    const std::string suffix = "-clamp.recipes";
+    if (!asset && g_recipeAsset.size() > suffix.size() &&
+        g_recipeAsset.compare(g_recipeAsset.size() - suffix.size(), suffix.size(), suffix) == 0) {
+      LOG("[vulkan warmup] the APK has no %s", g_recipeAsset.c_str());
+      g_recipeAsset = g_recipeAsset.substr(0, g_recipeAsset.size() - suffix.size()) + "-noclamp.recipes";
+      asset = SDL_LoadFile(g_recipeAsset.c_str(), &size);
+      if (asset) LOG("[vulkan warmup] using %s instead", g_recipeAsset.c_str());
+    }
+    if (asset) {
       try {
         if (size < 64 || size > kPipelineRecipeMaxBytes) throw std::runtime_error("size limit");
         const auto* p = static_cast<const uint8_t*>(asset);
@@ -416,10 +427,15 @@ void run_list(Worker& w, std::vector<uint8_t> seed) {
         throw std::runtime_error("worker pipeline cache creation failed");
     }
     std::vector<uint8_t>().swap(seed); // Vulkan copied initial cache data during creation.
+    { std::lock_guard lock(w.mutex); w.cache = cache; }  // saved while the preparation runs (wait_startup_pipelines)
     LOG("[vulkan warmup] %zu exact pipeline recipes queued", loaded.size());
     // Preparing: the game has not begun, so several threads compile and the screen shows how far they are.
     const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
-    const size_t threads = w.prepare ? std::min<size_t>({4, cores > 2 ? cores - 2 : 1, std::max<size_t>(1, loaded.size())}) : 1;
+    // all cores but one, up to 7: nothing else runs yet (Galaxy A32, 8 cores: 4 threads prepared 3374 of 5563 pipelines
+    // in the 300 s limit). WWHD_VK_WARMUP_THREADS=n overrides.
+    const char* te = std::getenv("WWHD_VK_WARMUP_THREADS");
+    const size_t wanted = te && *te ? std::max(1, std::atoi(te)) : std::min<size_t>(7, cores > 1 ? cores - 1 : 1);
+    const size_t threads = w.prepare ? std::min<size_t>(wanted, std::max<size_t>(1, loaded.size())) : 1;
     if (w.prepare) {
       LOG("[vulkan warmup] preparing before the game starts, %zu threads", threads);
       warmprogress::report(0, loaded.size(), "shaders", true);
@@ -509,6 +525,7 @@ void set_recipe_pack_translator(std::string fingerprint, bool depthClamp) {
   g_recipeAsset = "pipelines-" + fingerprint + (depthClamp ? "-clamp.recipes" : "-noclamp.recipes");
   g_recipePackTranslator = std::move(fingerprint);
 }
+void persist_pipeline_cache_data(VkPipelineCache cache, const char* why);  // backend.cpp
 void wait_startup_pipelines() {
   auto& w = worker();
   if (!w.device || !w.prepare || !w.thread.joinable()) return;
@@ -516,10 +533,21 @@ void wait_startup_pipelines() {
   const int seconds = e && *e ? std::max(1, std::atoi(e)) : 300;
   const auto started = std::chrono::steady_clock::now();
   {
+    // the cache goes to the file every 20 s while it fills, and once more at the end
     std::unique_lock lock(w.mutex);
-    if (!w.done.wait_for(lock, std::chrono::seconds(seconds), [&] { return w.finished; })) w.leaveEarly = true;
+    const auto deadline = started + std::chrono::seconds(seconds);
+    while (!w.finished) {
+      const auto step = std::min(deadline, std::chrono::steady_clock::now() + std::chrono::seconds(20));
+      if (w.done.wait_until(lock, step, [&] { return w.finished; })) break;
+      if (std::chrono::steady_clock::now() >= deadline) { w.leaveEarly = true; break; }
+      const VkPipelineCache partial = w.cache;
+      lock.unlock();
+      persist_pipeline_cache_data(partial, "saved while preparing");
+      lock.lock();
+    }
   }
   w.thread.join();
+  persist_pipeline_cache_data(w.cache, "saved after preparing");
   // What was compiled goes to the demand compiler's cache: a pipeline that was not kept is made from it at once, and
   // the periodic checkpoint writes it to the file, so the next start does not compile it again.
   const bool seeded = seed_pipeline_demand(w.cache);
