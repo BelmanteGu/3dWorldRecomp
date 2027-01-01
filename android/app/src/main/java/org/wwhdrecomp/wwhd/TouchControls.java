@@ -36,7 +36,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private static final int BACK = 4, START = 6,
             LEFT_SHOULDER = 9, RIGHT_SHOULDER = 10, DPAD_UP = 11, DPAD_DOWN = 12, DPAD_LEFT = 13, DPAD_RIGHT = 14;
     private static final int KIND_BUTTON = 0, KIND_STICK = 1, KIND_TRIGGER = 2, KIND_TOGGLE = 3, KIND_FACE = 4, KIND_BLOW = 5;
-    // Super Mario 3D World's own buttons (the "mario" layout, with the icons in assets/touch/*.png): run (Y; held runs,
+    // Super Mario 3D World's own buttons (the "mario" layout, with the icons in assets/touch/*.png: knob, jump, run, crouch, camera, item, pause_icon, blow): run (Y; held runs,
     // a tap attacks, a swipe up keeps it running), crouch (ZL; sliding onto jump adds A: long jump, onto run adds Y:
     // roll) and the camera (dragging moves the right stick)
     private static final int KIND_RUN = 6, KIND_CROUCH = 7, KIND_CAMERA = 8;
@@ -65,7 +65,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private static final float[][] WIIU_GROUPS = {{0.14f, 0.70f}, {0.68f, 0.80f}, {0.86f, 0.58f}, {0.14f, 0.36f},
             {0.19f, 0.15f}, {0.30f, 0.15f}, {0.70f, 0.15f}, {0.81f, 0.15f}, {0.42f, 0.92f}, {0.58f, 0.92f},
             {0.93f, 0.33f}};
-    // mario layout: stick, jump, run, crouch, camera, item, pause, blow
+    // mario layout: stick, jump, run, crouch, camera, item, pause, blow (icons: knob, ..., pause_icon, blow)
     private static final float[][] MARIO_GROUPS = {{0.16f, 0.70f}, {0.89f, 0.76f}, {0.745f, 0.85f}, {0.77f, 0.58f},
             {0.91f, 0.44f}, {0.70f, 0.12f}, {0.82f, 0.12f}, {0.58f, 0.12f}};
     private float[][] GROUPS = WIIU_GROUPS;
@@ -168,7 +168,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     // not in git: the art is the player's own). Anything missing: the Wii U layout, as before.
     private boolean buildMario(Context context) {
         if (!context.getPackageName().contains("sm3dw")) return false;
-        final String[] names = {"stick", "jump", "run", "crouch", "camera", "item", "pause", "blow"};
+        final String[] names = {"knob", "jump", "run", "crouch", "camera", "item", "pause_icon", "blow"};
         final android.graphics.Bitmap[] icons = new android.graphics.Bitmap[names.length];
         for (int i = 0; i < names.length; ++i) {
             try (java.io.InputStream in = context.getAssets().open("touch/" + names[i] + ".png")) {
@@ -385,22 +385,24 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         canvas.drawText(c.label, c.cx, c.cy - (text.descent() + text.ascent()) / 2, text);
     }
 
-    // mario layout: the icon itself (no plate), brighter and a little larger while pressed; the stick's icon is its
-    // base and a white knob shows where it points
+    // mario layout: the icon itself (no plate), brighter and a little larger while pressed; the stick is a dark disc
+    // with the red ball (its icon) where it points
     private void drawIcon(Canvas canvas, Control c) {
+        if (c.kind == KIND_STICK) {
+            fill.setColor(alpha(c.pressed ? 0x8C000000 : 0x66000000));
+            canvas.drawCircle(c.cx, c.cy, c.r, fill);
+            final float kx = c.cx + c.sx * c.r * 0.55f, ky = c.cy + c.sy * c.r * 0.55f, k = c.r * 0.5f;
+            iconPaint.setAlpha(Math.round(255 * Math.max(0.15f, Math.min(1f, opacity)) * (c.pressed ? 1f : 0.85f)));
+            iconBox.set(kx - k, ky - k, kx + k, ky + k);
+            canvas.drawBitmap(c.icon, null, iconBox, iconPaint);
+            return;
+        }
         final boolean on = c.pressed || (editing && c.group == dragGroup) || (c.kind == KIND_RUN && runLocked);
         final float grow = on ? 1.1f : 1f, half = c.r * 1.12f * grow;
         final float a = Math.max(0.15f, Math.min(1f, opacity)) * (on ? 1f : 0.82f);
         iconPaint.setAlpha(Math.round(255 * a));
         iconBox.set(c.cx - half, c.cy - half, c.cx + half, c.cy + half);
         canvas.drawBitmap(c.icon, null, iconBox, iconPaint);
-        if (c.kind == KIND_STICK) {
-            float kx = c.cx + c.sx * c.r * 0.6f, ky = c.cy + c.sy * c.r * 0.6f;
-            fill.setColor(alpha(SHADOW));
-            canvas.drawCircle(kx, ky + c.r * 0.03f, c.r * 0.3f, fill);
-            fill.setColor(alpha(c.pressed ? WHITE_PRESSED : 0xB0FFFFFF));
-            canvas.drawCircle(kx, ky, c.r * 0.3f, fill);
-        }
         if (c.kind == KIND_RUN && runLocked) {  // running kept: a golden ring
             edge.setColor(alpha(0xFFFFC83D));
             edge.setStrokeWidth(c.r * 0.1f);
