@@ -36,7 +36,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private static final int BACK = 4, START = 6,
             LEFT_SHOULDER = 9, RIGHT_SHOULDER = 10, DPAD_UP = 11, DPAD_DOWN = 12, DPAD_LEFT = 13, DPAD_RIGHT = 14;
     private static final int KIND_BUTTON = 0, KIND_STICK = 1, KIND_TRIGGER = 2, KIND_TOGGLE = 3, KIND_FACE = 4, KIND_BLOW = 5;
-    // Super Mario 3D World's own buttons (the "mario" layout, with the icons in assets/touch/*.png: knob, jump, run, crouch, camera, item, pause_icon, blow): run (Y; held runs,
+    // Super Mario 3D World's own buttons (the "mario" layout, with the icons in assets/touch/*.png: knob, stick_base, jump, run, crouch, camera, item, pause, blow): run (Y; held runs,
     // a tap attacks, a swipe up keeps it running), crouch (ZL; sliding onto jump adds A: long jump, onto run adds Y:
     // roll) and the camera (dragging moves the right stick)
     private static final int KIND_RUN = 6, KIND_CROUCH = 7, KIND_CAMERA = 8;
@@ -65,7 +65,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private static final float[][] WIIU_GROUPS = {{0.14f, 0.70f}, {0.68f, 0.80f}, {0.86f, 0.58f}, {0.14f, 0.36f},
             {0.19f, 0.15f}, {0.30f, 0.15f}, {0.70f, 0.15f}, {0.81f, 0.15f}, {0.42f, 0.92f}, {0.58f, 0.92f},
             {0.93f, 0.33f}};
-    // mario layout: stick, jump, run, crouch, camera, item, pause, blow (icons: knob, ..., pause_icon, blow)
+    // mario layout: stick, jump, run, crouch, camera, item, pause, blow (icons: knob on stick_base, ..., pause (the flag), blow)
     private static final float[][] MARIO_GROUPS = {{0.16f, 0.70f}, {0.89f, 0.76f}, {0.745f, 0.85f}, {0.77f, 0.58f},
             {0.91f, 0.44f}, {0.70f, 0.12f}, {0.82f, 0.12f}, {0.58f, 0.12f}};
     private float[][] GROUPS = WIIU_GROUPS;
@@ -74,6 +74,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private boolean runLocked;     // the run button swiped up: held until the next tap
     private Control jumpC, runC, stickC;
     private boolean stickFloating; // the stick sits where the finger came down, not at its anchor
+    private boolean stickFixed;    // Options > Controls > Stick: fixed (it stays at its place)
+    private android.graphics.Bitmap stickBase;  // the ring with the arrows; the red ball (the icon) moves on it
     private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final android.graphics.RectF iconBox = new android.graphics.RectF();
     private float[][] anchor = new float[GROUPS.length][2];
@@ -168,7 +170,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     // not in git: the art is the player's own). Anything missing: the Wii U layout, as before.
     private boolean buildMario(Context context) {
         if (!context.getPackageName().contains("sm3dw")) return false;
-        final String[] names = {"knob", "jump", "run", "crouch", "camera", "item", "pause_icon", "blow"};
+        final String[] names = {"knob", "jump", "run", "crouch", "camera", "item", "pause", "blow", "stick_base"};
         final android.graphics.Bitmap[] icons = new android.graphics.Bitmap[names.length];
         for (int i = 0; i < names.length; ++i) {
             try (java.io.InputStream in = context.getAssets().open("touch/" + names[i] + ".png")) {
@@ -180,6 +182,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         GROUPS = MARIO_GROUPS;
         groupKey = "mario_group_";
         anchor = new float[GROUPS.length][2];
+        stickBase = icons[8];
         stickC = add(new Control(KIND_STICK, 0, "", 0, 0, 0, 0.13f), icons[0]);
         jumpC = add(new Control(KIND_FACE, FACE_A, "", 1, 0, 0, 0.10f), icons[1]);
         runC = add(new Control(KIND_RUN, FACE_Y, "", 2, 0, 0, 0.075f), icons[2]);
@@ -196,7 +199,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     // the floating stick: a first touch on the left of the screen, below the top corner (the view button) and on no button
     private boolean stickZone(float x, float y) {
         final float corner = Math.min(getWidth(), getHeight()) * 0.24f;
-        return mario && x < getWidth() * 0.45f && !(x < corner && y < corner);
+        return mario && !stickFixed && x < getWidth() * 0.45f && !(x < corner && y < corner);
     }
 
     @Override protected void onDetachedFromWindow() {
@@ -239,6 +242,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         SharedPreferences menu = getContext().getSharedPreferences(MenuOptions.PREFS, Context.MODE_PRIVATE);
         scale = MenuOptions.parse(menu.getString("touch_size", "100"), 100) / 100f;
         opacity = MenuOptions.parse(menu.getString("touch_opacity", "85"), 85) / 100f;
+        stickFixed = "fixed".equals(menu.getString("touch_stick", "float"));
         placeAll();
         invalidate();
     }
@@ -389,10 +393,11 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     // with the red ball (its icon) where it points
     private void drawIcon(Canvas canvas, Control c) {
         if (c.kind == KIND_STICK) {
-            fill.setColor(alpha(c.pressed ? 0x8C000000 : 0x66000000));
-            canvas.drawCircle(c.cx, c.cy, c.r, fill);
-            final float kx = c.cx + c.sx * c.r * 0.55f, ky = c.cy + c.sy * c.r * 0.55f, k = c.r * 0.5f;
             iconPaint.setAlpha(Math.round(255 * Math.max(0.15f, Math.min(1f, opacity)) * (c.pressed ? 1f : 0.85f)));
+            final float b = c.r * 1.05f;
+            iconBox.set(c.cx - b, c.cy - b, c.cx + b, c.cy + b);
+            canvas.drawBitmap(stickBase, null, iconBox, iconPaint);
+            final float kx = c.cx + c.sx * c.r * 0.5f, ky = c.cy + c.sy * c.r * 0.5f, k = c.r * 0.46f;
             iconBox.set(kx - k, ky - k, kx + k, ky + k);
             canvas.drawBitmap(c.icon, null, iconBox, iconPaint);
             return;

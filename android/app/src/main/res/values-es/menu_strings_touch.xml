@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="opt_touch_stick">Stick</string>
+    <string name="opt_touch_stick_sub">Dónde queda el stick de los botones de Mario: aparece donde toca el dedo, o fijo en su sitio (el editor de botones lo mueve).</string>
+    <string name="touch_stick_float">Donde toque el dedo</string>
+    <string name="touch_stick_fixed">Fijo</string>
+</resources>

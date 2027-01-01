@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="opt_touch_stick">Stick</string>
+    <string name="opt_touch_stick_sub">Where the stick of the Mario buttons sits: it comes to where your finger touches, or stays at its place (the button editor moves it).</string>
+    <string name="touch_stick_float">Where you touch</string>
+    <string name="touch_stick_fixed">Fixed</string>
+</resources>

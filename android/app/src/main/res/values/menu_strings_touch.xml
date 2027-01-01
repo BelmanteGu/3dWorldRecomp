@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="opt_touch_stick">Analógico</string>
+    <string name="opt_touch_stick_sub">Onde o analógico fica nos botões do Mario: aparece onde o dedo encostar, ou fixo no lugar (o editor de botões o move).</string>
+    <string name="touch_stick_float">Onde o dedo encostar</string>
+    <string name="touch_stick_fixed">Fixo</string>
+</resources>

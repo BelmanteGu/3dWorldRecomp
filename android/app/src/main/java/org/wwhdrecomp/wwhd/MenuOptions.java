@@ -105,6 +105,8 @@ final class MenuOptions {
                 OptionSpec.choice("mic", c("off", "@mic_off"), c("mic", "@mic_mic"), c("button", "@mic_button")).def("mic"),
                 OptionSpec.range("mic_sens", 25, 400, 25, "%").def("100"),
                 OptionSpec.action("editor", "layout-grid", "edit"),
+                // the stick of the Super Mario 3D World buttons: where the finger comes down, or at its place
+                OptionSpec.choice("touch_stick", c("float", "@touch_stick_float"), c("fixed", "@touch_stick_fixed")).def("float"),
                 OptionSpec.range("touch_size", 60, 150, 5, "%").def("100"),
                 OptionSpec.range("touch_opacity", 20, 100, 5, "%").def("85")));
         // GPU drivers (Turnip): the runtime loads the chosen one at the next start (DriverStore, android_driver.cpp)

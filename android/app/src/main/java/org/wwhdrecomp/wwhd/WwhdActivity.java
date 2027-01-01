@@ -229,8 +229,23 @@ public class WwhdActivity extends SDLActivity {
         });
         mLayout.addView(menu, new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         // the pause button, top right (BACK and a pad's Guide button open the menu too)
-        io.github.belmantegu.ds.android.IconButton pauseButton = new io.github.belmantegu.ds.android.IconButton(
-                io.github.belmantegu.ds.android.DsKit.of(ui), "pause", getString(R.string.menu_paused));
+        // with the player's pause icon in the APK (assets/touch/pause_icon.png, not in git) it is that picture
+        android.view.View pauseButton;
+        android.graphics.Bitmap pauseArt = null;
+        try (java.io.InputStream in = getAssets().open("touch/pause_icon.png")) {
+            pauseArt = android.graphics.BitmapFactory.decodeStream(in);
+        } catch (java.io.IOException ignored) { }
+        if (pauseArt != null) {
+            android.widget.ImageView art = new android.widget.ImageView(this);
+            art.setImageBitmap(pauseArt);
+            art.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            art.setContentDescription(getString(R.string.menu_paused));
+            art.setBackground(null);
+            pauseButton = art;
+        } else {
+            pauseButton = new io.github.belmantegu.ds.android.IconButton(
+                    io.github.belmantegu.ds.android.DsKit.of(ui), "pause", getString(R.string.menu_paused));
+        }
         pauseButton.setOnClickListener(v -> openMenu());
         int size = ui.touch(5.2f);
         RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(size, size);
